@@ -5,7 +5,7 @@
 **Your Nulab Backlog issues in Orca's sidebar.**<br>
 Find the ticket, read it, and hand it to an agent without leaving your workspace.
 
-[![Version](https://img.shields.io/badge/version-v0.3.14-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.15-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -132,6 +132,15 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
   screen lists every `BACKLOG_DOMAIN` / `BACKLOG_API_KEY` entry it finds (Claude, Cursor, Windsurf,
   Gemini, Codex, VS Code, and the workspace's `.mcp.json`); press one to sign in. Keys stay in the
   plugin's worker; the panel only shows their last four characters.
+- **Let your agents read Backlog:** *Settings → Backlog MCP for agents* sets backlog-mcp-server up
+  for Claude Code, Codex and Gemini CLI (through their own `mcp add`) and Cursor (`~/.cursor/mcp.json`)
+  with the account in use, after a yes: user-wide, in every Orca Claude profile (Orca starts Claude
+  with its own `CLAUDE_CONFIG_DIR`), and for the focused workspace, so an agent there uses the
+  account of that workspace's project. Claude keeps the workspace's server in its local scope
+  (never in the repository); Gemini's and Cursor's files in the workspace go in
+  `.git/info/exclude`, and one the repository commits is left alone. It shows which space each
+  place has, switches one to the space in use, or removes it; Home suggests it once while no agent
+  has it.
 - **Start agent** sends `/your-skill ISSUE-KEY` when a skill is chosen (`$your-skill` for Codex);
   with no skill, edit the prompt above the button first. Orca then shows the agent's terminal, and
   the issue lists it under *Worktrees*: press one to go back to it.

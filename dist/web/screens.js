@@ -108,6 +108,23 @@ function AiSignInHint() {
         h(Button, { size: "sm", variant: "ghost", icon: "external", onClick: () => void app.openAiOnWeb() }, "Sign in"),
         h(Button, { size: "sm", variant: "ghost", icon: "refresh", onClick: () => void app.loadAiStatus(true) }, "Check again")));
 }
+/** Shown once an agent is on this computer and none can read Backlog yet; "Not now" is kept. */
+function McpHint() {
+    const [s, app] = useApp();
+    if (!app.showMcpHint())
+        return null;
+    const missing = app.mcpMissing();
+    return (h("div", { class: "hint-card" },
+        h(Icon, { name: "agent", size: 20 }),
+        h("div", { class: "hint-text" },
+            h("div", { class: "label-strong" }, "Let your agents read Backlog"),
+            h("div", { class: "muted small" },
+                missing.map((a) => a.label).join(', '),
+                " can read and update your issues once backlog-mcp-server is set up for them."),
+            h("div", { class: "row" },
+                h(Button, { size: "sm", variant: "primary", icon: "plus", disabled: s.mcpInstalling, onClick: () => void app.installMcp(missing, 'issues') }, s.mcpInstalling ? 'Setting up…' : 'Set it up'),
+                h(Button, { size: "sm", variant: "ghost", onClick: () => app.set({ mcpHintDismissed: true }) }, "Not now")))));
+}
 export function HomeView({ me }) {
     const [s, app] = useApp();
     const projects = s.meta?.projects;
@@ -116,6 +133,7 @@ export function HomeView({ me }) {
         h(TopBar, { title: "Dashboard" }),
         h("div", { class: "screen-body" },
             h(AccountPicker, { me: me }),
+            h(McpHint, null),
             h(AiSignInHint, null),
             h(Section, { id: "projects", title: "Projects", count: projects?.length }, !projects ? (h(Spinner, { label: "Loading projects" })) : !projects.length ? (h(Empty, { icon: "folder" }, "No projects: this account is not in any Backlog project.")) : (h("div", { class: "project-grid" }, projects.map((p) => (h("button", { key: p.value, type: "button", class: "project-card", onClick: () => app.openProject(p.value), onContextMenu: (e) => openMenu(e, [{ label: 'Open issues', icon: 'list', onSelect: () => app.openProject(p.value) }]) },
                 h("span", { class: "project-icon" }, p.label.replace(/\s*\(.*$/, '').slice(0, 1).toUpperCase()),

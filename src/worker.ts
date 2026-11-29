@@ -50,6 +50,7 @@ import { PR_OPEN } from './protocol'
 import { checkMerge, git, remoteFor } from './git'
 import { pasteFolder, picker } from './pick'
 import { isNewer, REPOSITORY, updateSource, type Release } from './updates'
+import { agentLabel, installFor, mcpStatus, removeFor, type PlaceResult } from './mcp'
 import {
   askExpression,
   failureMessage,
@@ -666,6 +667,60 @@ ${urls.join(' ')}`
   })
 
   orca.panels.handle('issue.get', ({ key }) => detailOf(key))
+
+  // --- backlog-mcp-server for the agents ------------------------------------------------------
+
+  /** The focused local workspace's folder: agents there get the server too. */
+  const mcpWorkspace = async () => (await focusedLocalWorkspace().catch(() => null))?.path ?? undefined
+
+  /** Every place's line for the audit log; throws when any failed, saying which. */
+  const placesDone = (label: string, results: PlaceResult[]) => {
+    const failed = results.filter((r) => !r.ok)
+    if (failed.length) throw new Error(`${label}: ${failed.map((r) => `${r.label} (${r.config}): ${r.message}`).join('; ')}`)
+    return results.map((r) => r.message).join('; ')
+  }
+
+  orca.panels.handle('mcp.status', async () => mcpStatus(await mcpWorkspace()))
+
+  orca.panels.handle('mcp.install', async ({ agents }) => {
+    const c = await creds()
+    const workspace = await mcpWorkspace()
+    const before = await mcpStatus(workspace)
+    const results: { id: (typeof agents)[number]; ok: boolean; message: string }[] = []
+    for (const id of agents) {
+      const agent = before.find((a) => a.id === id)
+      if (!agent?.available) {
+        results.push({ id, ok: false, message: `${agent?.label ?? id} is not on this computer.` })
+        continue
+      }
+      try {
+        const places = await audit.track(
+          inSpace({ action: 'Set up backlog-mcp-server', api: `${agent.label} config (${agent.config})`, target: agent.label, details: 'the API key is not logged' }),
+          async () => {
+            const done = await installFor(id, c, workspace)
+            placesDone(agent.label, done)
+            return done
+          },
+          (done) => ({ api: done.map((r) => r.message).join('; ') })
+        )
+        results.push({ id, ok: true, message: `${agent.label} can now use ${c.space} (${places.map((p) => p.label.toLowerCase()).join(', ')}).` })
+      } catch (error) {
+        results.push({ id, ok: false, message: (error as Error).message })
+      }
+    }
+    return { agents: await mcpStatus(workspace), results }
+  })
+
+  orca.panels.handle('mcp.remove', async ({ agent }) => {
+    const label = agentLabel(agent)
+    const workspace = await mcpWorkspace()
+    await audit.track(
+      inSpace({ action: 'Remove backlog-mcp-server', api: `${label} config`, target: label }),
+      async () => placesDone(label, await removeFor(agent, workspace)),
+      (ran) => ({ api: ran })
+    )
+    return { agents: await mcpStatus(workspace) }
+  })
 
   // --- A newer release ------------------------------------------------------------------------
   // The status bar item shows only when GitHub has a newer release than the one installed; the

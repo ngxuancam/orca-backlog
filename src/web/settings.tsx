@@ -5,7 +5,7 @@ import { useState } from './vendor/hooks.js'
 import { ago } from './app.js'
 import { Icon } from './icons.js'
 import { TopBar } from './screens.js'
-import { Badge, Button, Callout, Checkbox, cx, Empty, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js'
+import { Badge, Button, Callout, Checkbox, cx, Empty, Notice, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js'
 
 function FoundCredentials() {
   const [s, app] = useApp()
@@ -180,6 +180,63 @@ function AuditLog() {
   )
 }
 
+/** backlog-mcp-server for each agent on this computer, set up in one press. */
+function McpSettings() {
+  const [s, app] = useApp()
+  const agents = s.mcp
+  const missing = app.mcpMissing()
+  if (!agents) return <Spinner label="Looking for agents" />
+  return (
+    <div class="stack">
+      <div class="muted small">
+        Agents read and update Backlog through backlog-mcp-server (npx backlog-mcp-server). Setting it up saves this
+        account's space and API key in each agent's config: user-wide, every Orca Claude profile, and the focused
+        workspace (whose project may use another account).
+      </div>
+      {agents.some((a) => a.available) ? null : <Empty icon="agent">No Claude Code, Codex, Gemini CLI or Cursor on this computer.</Empty>}
+      <div class="link-list">
+        {agents.map((a) => {
+          const needs = app.mcpNeedsSetUp(a)
+          const any = a.places.some((p) => p.configured)
+          const other = a.places.some((p) => app.mcpPlaceOtherSpace(p))
+          return (
+            <div key={a.id} class="link-row mcp-row">
+              <span class="link-main as-text">
+                <Icon name={!needs ? 'check' : 'agent'} class={!needs ? 'tone-icon-success' : undefined} />
+                <span class="link-text">
+                  <span class="link-title">{a.label}</span>
+                  {!a.available && !any ? (
+                    <span class="link-sub">Not on this computer</span>
+                  ) : (
+                    a.places.map((p) => (
+                      <span key={p.label} class={cx('link-sub', app.mcpPlaceOtherSpace(p) && 'tone-warning')} title={p.config}>
+                        {p.label} · {p.configured ? `set up${p.spaces.length ? ` for ${p.spaces.join(', ')}` : ''}` : 'not set up'} · {p.config}
+                      </span>
+                    ))
+                  )}
+                </span>
+              </span>
+              {a.available && needs ? (
+                <Button size="sm" icon={other ? 'refresh' : 'plus'} disabled={s.mcpInstalling} onClick={() => void app.installMcp([a])}>
+                  {other ? `Use ${s.session?.space}` : any ? 'Finish' : 'Set up'}
+                </Button>
+              ) : null}
+              {any ? <IconButton icon="trash" label={`Remove from ${a.label}`} tone="danger" disabled={s.mcpInstalling} onClick={() => void app.removeMcp(a)} /> : null}
+            </div>
+          )
+        })}
+      </div>
+      <div class="row">
+        <Button variant="primary" icon="plus" disabled={!missing.length || s.mcpInstalling} onClick={() => void app.installMcp()}>
+          {s.mcpInstalling ? 'Setting up…' : missing.length ? `Set up for ${missing.length === 1 ? missing[0]!.label : `all ${missing.length}`}` : 'All set up'}
+        </Button>
+        <IconButton icon="refresh" label="Look again" onClick={() => void app.loadMcp()} />
+      </div>
+      <Notice place="settings" />
+    </div>
+  )
+}
+
 const LAST_USED = 'lastUsed'
 
 export function SettingsView() {
@@ -211,6 +268,9 @@ export function SettingsView() {
         </Section>
         <Section id="settings.add" title="Add account">
           <AccountForm />
+        </Section>
+        <Section id="settings.mcp" title="Backlog MCP for agents">
+          <McpSettings />
         </Section>
         <Section id="settings.connection" title="Connection">
           <ConnectionSettings />

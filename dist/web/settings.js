@@ -5,7 +5,7 @@ import { useState } from './vendor/hooks.js';
 import { ago } from './app.js';
 import { Icon } from './icons.js';
 import { TopBar } from './screens.js';
-import { Badge, Button, Callout, Checkbox, cx, Empty, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js';
+import { Badge, Button, Callout, Checkbox, cx, Empty, Notice, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js';
 function FoundCredentials() {
     const [s, app] = useApp();
     const list = s.found;
@@ -109,6 +109,39 @@ function AuditLog() {
                 e.error),
             e.space ? h("div", { class: "muted small" }, e.space) : null))))) : (h(Empty, { icon: "history" }, "Nothing changed yet."))));
 }
+/** backlog-mcp-server for each agent on this computer, set up in one press. */
+function McpSettings() {
+    const [s, app] = useApp();
+    const agents = s.mcp;
+    const missing = app.mcpMissing();
+    if (!agents)
+        return h(Spinner, { label: "Looking for agents" });
+    return (h("div", { class: "stack" },
+        h("div", { class: "muted small" }, "Agents read and update Backlog through backlog-mcp-server (npx backlog-mcp-server). Setting it up saves this account's space and API key in each agent's config: user-wide, every Orca Claude profile, and the focused workspace (whose project may use another account)."),
+        agents.some((a) => a.available) ? null : h(Empty, { icon: "agent" }, "No Claude Code, Codex, Gemini CLI or Cursor on this computer."),
+        h("div", { class: "link-list" }, agents.map((a) => {
+            const needs = app.mcpNeedsSetUp(a);
+            const any = a.places.some((p) => p.configured);
+            const other = a.places.some((p) => app.mcpPlaceOtherSpace(p));
+            return (h("div", { key: a.id, class: "link-row mcp-row" },
+                h("span", { class: "link-main as-text" },
+                    h(Icon, { name: !needs ? 'check' : 'agent', class: !needs ? 'tone-icon-success' : undefined }),
+                    h("span", { class: "link-text" },
+                        h("span", { class: "link-title" }, a.label),
+                        !a.available && !any ? (h("span", { class: "link-sub" }, "Not on this computer")) : (a.places.map((p) => (h("span", { key: p.label, class: cx('link-sub', app.mcpPlaceOtherSpace(p) && 'tone-warning'), title: p.config },
+                            p.label,
+                            " \u00B7 ",
+                            p.configured ? `set up${p.spaces.length ? ` for ${p.spaces.join(', ')}` : ''}` : 'not set up',
+                            " \u00B7 ",
+                            p.config)))))),
+                a.available && needs ? (h(Button, { size: "sm", icon: other ? 'refresh' : 'plus', disabled: s.mcpInstalling, onClick: () => void app.installMcp([a]) }, other ? `Use ${s.session?.space}` : any ? 'Finish' : 'Set up')) : null,
+                any ? h(IconButton, { icon: "trash", label: `Remove from ${a.label}`, tone: "danger", disabled: s.mcpInstalling, onClick: () => void app.removeMcp(a) }) : null));
+        })),
+        h("div", { class: "row" },
+            h(Button, { variant: "primary", icon: "plus", disabled: !missing.length || s.mcpInstalling, onClick: () => void app.installMcp() }, s.mcpInstalling ? 'Setting up…' : missing.length ? `Set up for ${missing.length === 1 ? missing[0].label : `all ${missing.length}`}` : 'All set up'),
+            h(IconButton, { icon: "refresh", label: "Look again", onClick: () => void app.loadMcp() })),
+        h(Notice, { place: "settings" })));
+}
 const LAST_USED = 'lastUsed';
 export function SettingsView() {
     const [s, app] = useApp();
@@ -131,6 +164,8 @@ export function SettingsView() {
                     h(IconButton, { icon: "trash", label: `Remove ${a.name} · ${a.space}`, tone: "danger", onClick: () => void app.removeAccount(a.id) })))))),
             h(Section, { id: "settings.add", title: "Add account" },
                 h(AccountForm, null)),
+            h(Section, { id: "settings.mcp", title: "Backlog MCP for agents" },
+                h(McpSettings, null)),
             h(Section, { id: "settings.connection", title: "Connection" },
                 h(ConnectionSettings, null)),
             h(Section, { id: "settings.audit", title: "Audit log" },

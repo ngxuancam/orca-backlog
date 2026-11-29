@@ -249,6 +249,33 @@ export type IssueFields = {
   actualHours: string
 }
 
+/** One config an agent reads MCP servers from: its user-wide one, an Orca profile's, a workspace's. */
+export type McpPlace = {
+  label: string
+  /** The file, `~` for the home folder. */
+  config: string
+  /** Only for the focused workspace (kept out of git when it is a file there). */
+  workspace: boolean
+  configured: boolean
+  /** The Backlog spaces it holds keys for (usually one). */
+  spaces: string[]
+}
+
+/** backlog-mcp-server for one agent on this computer (src/mcp.ts). */
+export type McpAgent = {
+  id: 'claude' | 'codex' | 'gemini' | 'cursor'
+  label: string
+  /** The agent is on this computer. */
+  available: boolean
+  /** Every one of its places has backlog-mcp-server. */
+  configured: boolean
+  /** The Backlog spaces its places hold keys for. */
+  spaces: string[]
+  /** Its places' files, joined, `~` for the home folder. */
+  config: string
+  places: McpPlace[]
+}
+
 /** One answer of the Backlog AI Assistant (see src/backlogAi.ts). */
 export type AiAnswer = {
   /** Keeps the conversation: the next question in the same thread. */
@@ -393,6 +420,15 @@ declare module 'orca' {
     'pullRequest.assign': { input: { key: string; assigneeId: number | null }; output: { ok: true } }
     /** Asks GitHub for a newer release now; the status bar item shows it when there is one. */
     'update.check': { output: { installed: string; newer: { version: string; url: string } | null } }
+    /** backlog-mcp-server for each agent: on this computer, and set up or not (user-wide, Orca profiles, focused workspace). */
+    'mcp.status': { output: McpAgent[] }
+    /** Sets backlog-mcp-server up for these agents with the account in use (its key goes in their config). */
+    'mcp.install': {
+      input: { agents: McpAgent['id'][] }
+      output: { agents: McpAgent[]; results: { id: McpAgent['id']; ok: boolean; message: string }[] }
+    }
+    /** Takes backlog-mcp-server out of one agent's config. */
+    'mcp.remove': { input: { agent: McpAgent['id'] }; output: { agents: McpAgent[] } }
     'launch.options': { output: LaunchOptions }
     /** Workspaces agents were started in for an issue, newest first; gone ones are dropped. */
     'runs.get': { input: { key: string }; output: IssueRun[] }
