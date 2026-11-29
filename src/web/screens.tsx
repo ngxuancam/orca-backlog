@@ -180,6 +180,32 @@ function AiSignInHint() {
   )
 }
 
+/** Shown once an agent is on this computer and none can read Backlog yet; "Not now" is kept. */
+function McpHint() {
+  const [s, app] = useApp()
+  if (!app.showMcpHint()) return null
+  const missing = app.mcpMissing()
+  return (
+    <div class="hint-card">
+      <Icon name="agent" size={20} />
+      <div class="hint-text">
+        <div class="label-strong">Let your agents read Backlog</div>
+        <div class="muted small">
+          {missing.map((a) => a.label).join(', ')} can read and update your issues once backlog-mcp-server is set up for them.
+        </div>
+        <div class="row">
+          <Button size="sm" variant="primary" icon="plus" disabled={s.mcpInstalling} onClick={() => void app.installMcp(missing, 'issues')}>
+            {s.mcpInstalling ? 'Setting up…' : 'Set it up'}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => app.set({ mcpHintDismissed: true })}>
+            Not now
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function HomeView({ me }: { me: Session }) {
   const [s, app] = useApp()
   const projects = s.meta?.projects
@@ -189,6 +215,7 @@ export function HomeView({ me }: { me: Session }) {
       <TopBar title="Dashboard" />
       <div class="screen-body">
         <AccountPicker me={me} />
+        <McpHint />
         <AiSignInHint />
         <Section id="projects" title="Projects" count={projects?.length}>
           {!projects ? (

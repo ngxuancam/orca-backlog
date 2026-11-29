@@ -17,6 +17,8 @@ import type {
   IssueRow,
   IssueRun,
   LaunchOptions,
+  McpAgent,
+  McpPlace,
   Meta,
   Option,
   PendingFile,
@@ -174,6 +176,11 @@ export type State = {
   detailTab: string
   /** Orca's theme is dark: colours from Backlog switch to their dark shades. */
   dark: boolean
+  /** backlog-mcp-server for each agent; null until asked. */
+  mcp: McpAgent[] | null
+  mcpInstalling: boolean
+  /** "Not now" on Home's suggestion to set it up. */
+  mcpHintDismissed: boolean
 }
 
 /** What survives a reload: where the person was and how they set things up. */
@@ -189,7 +196,8 @@ const PERSISTED = [
   'columns',
   'widths',
   'closedSections',
-  'detailTab'
+  'detailTab',
+  'mcpHintDismissed'
 ] as const satisfies readonly (keyof State)[]
 export const STORAGE_KEY = 'web.panel'
 
@@ -244,7 +252,10 @@ export function initialState(): State {
     closedSections: [],
     focusSection: null,
     detailTab: 'attachments',
-    dark: false
+    dark: false,
+    mcp: null,
+    mcpInstalling: false,
+    mcpHintDismissed: false
   }
 }
 
@@ -541,6 +552,7 @@ export class App {
     }
     void this.loadMeta()
     void this.loadAiStatus()
+    void this.loadMcp()
     this.refresh()
     const key = this.state.openKey
     if (key && this.state.detail.issue?.key !== key) void this.openIssue(key)
@@ -604,6 +616,7 @@ export class App {
     this.loadDashboard()
     void this.loadMyPrs()
     void this.loadAiStatus()
+    if (!this.state.mcp) void this.loadMcp()
   }
 
   refresh(): void {
@@ -1158,6 +1171,96 @@ export class App {
     this.#afterAssign(issueKey ?? undefined)
   }
 
+  // --- backlog-mcp-server for the agents ----------------------------------------------------------
+
+  async loadMcp(): Promise<void> {
+    try {
+      this.set({ mcp: await this.host.request('mcp.status', undefined, { timeoutMs: 60_000 }) })
+    } catch {
+      this.set({ mcp: [] })
+    }
+  }
+
+  /** A place with keys only for other spaces than the one in use. */
+  mcpPlaceOtherSpace(place: McpPlace): boolean {
+    const space = this.state.session?.space
+    return Boolean(place.configured && space && place.spaces.length && !place.spaces.includes(space))
+  }
+
+  /** Some place of the agent lacks the server, or has it for another space. */
+  mcpNeedsSetUp(agent: McpAgent): boolean {
+    return agent.places.some((p) => !p.configured || this.mcpPlaceOtherSpace(p))
+  }
+
+  /** Agents on this computer that miss backlog-mcp-server somewhere (or have another space's). */
+  mcpMissing(): McpAgent[] {
+    return (this.state.mcp ?? []).filter((a) => a.available && this.mcpNeedsSetUp(a))
+  }
+
+  /** Takes backlog-mcp-server out of one agent's config, after a yes. */
+  async removeMcp(agent: McpAgent): Promise<void> {
+    if (this.state.mcpInstalling) return
+    const ok = await this.dialogs.confirm({
+      title: `Remove backlog-mcp-server from ${agent.label}?`,
+      message: [
+        `${agent.label} will no longer read Backlog. Its entry and API key go from:`,
+        ...agent.places.filter((p) => p.configured).map((p) => `• ${p.label}: ${p.config}`)
+      ].join('\n'),
+      yes: 'Remove',
+      no: 'Keep it'
+    })
+    if (!ok) return
+    this.set({ mcpInstalling: true })
+    try {
+      const { agents } = await this.host.request('mcp.remove', { agent: agent.id }, { timeoutMs: 120_000 })
+      this.set({ mcp: agents })
+      this.say('settings', 'success', `${agent.label} no longer has backlog-mcp-server.`)
+    } catch (error) {
+      this.say('settings', 'danger', message(error))
+    } finally {
+      this.set({ mcpInstalling: false })
+    }
+  }
+
+  /** Home suggests it only when an agent is here and none has it. */
+  showMcpHint(): boolean {
+    const mcp = this.state.mcp
+    return Boolean(mcp && !this.state.mcpHintDismissed && mcp.some((a) => a.available) && !mcp.some((a) => a.places.some((p) => p.configured)))
+  }
+
+  /** Sets it up for `agents` (every one that lacks it, by default), after a yes. */
+  async installMcp(agents: McpAgent[] = this.mcpMissing(), place: Place = 'settings'): Promise<void> {
+    if (!agents.length || this.state.mcpInstalling) return
+    const space = this.state.session?.space ?? 'your space'
+    const names = agents.map((a) => a.label).join(', ')
+    const replaced = [...new Set(agents.flatMap((a) => a.places.flatMap((p) => (p.configured ? p.spaces : []))))].filter((x) => x !== space)
+    const inWorkspace = agents.some((a) => a.places.some((p) => p.workspace))
+    const ok = await this.dialogs.confirm({
+      title: `Set up backlog-mcp-server for ${names}?`,
+      message: [
+        `${names} can then read and update Backlog for you.`,
+        `It runs "npx -y backlog-mcp-server" with ${space} and this account's API key, which is saved in:`,
+        ...agents.flatMap((a) => a.places.map((p) => `• ${a.label}, ${p.label.toLowerCase()}: ${p.config}`)),
+        ...(inWorkspace ? ["Files in this workspace are kept out of git (.git/info/exclude); one the repository commits is left alone."] : []),
+        ...(replaced.length ? [`The backlog server set up for ${replaced.join(', ')} is replaced.`] : [])
+      ].join('\n'),
+      yes: 'Set up',
+      no: 'Not now'
+    })
+    if (!ok) return
+    this.set({ mcpInstalling: true })
+    try {
+      const { agents: next, results } = await this.host.request('mcp.install', { agents: agents.map((a) => a.id) }, { timeoutMs: 120_000 })
+      this.set({ mcp: next })
+      const failed = results.filter((r: { ok: boolean }) => !r.ok)
+      this.say(place, failed.length ? 'danger' : 'success', results.map((r: { message: string }) => r.message).join(' '))
+    } catch (error) {
+      this.say(place, 'danger', message(error))
+    } finally {
+      this.set({ mcpInstalling: false })
+    }
+  }
+
   // --- Settings ----------------------------------------------------------------------------------
 
   /** Settings, with `section` (a Section id) open. */
@@ -1168,6 +1271,7 @@ export class App {
   }
 
   async loadSettings(): Promise<void> {
+    void this.loadMcp()
     void this.loadConnection()
     void this.loadAudit()
     void this.loadFound()
