@@ -23,7 +23,7 @@ import {
   copyToClipboard
 } from './files'
 import { backlogMarkdown } from './inline'
-import { cliLauncher, installedAgents, installedSkills, MAX_CLI_PROMPT, type LaunchTarget } from './orcaCli'
+import { cliLauncher, installedAgents, installedSkills, MAX_CLI_PROMPT, worktreeSelector, type LaunchTarget } from './orcaCli'
 import type {
   Account,
   AccountSettings,
@@ -797,12 +797,36 @@ ${urls.join(' ')}`
     }
   }
 
+  /**
+   * A new tab on the space: in Orca's active workspace, else (none is active, as on a fresh Orca)
+   * the focused one, else any; says why when none takes it.
+   */
+  async function openSpaceTab(url: string, focus = false): Promise<string> {
+    let first: unknown
+    try {
+      return await cliLauncher.createBrowserTab(url, focus)
+    } catch (error) {
+      first = error
+    }
+    const focused = await orca.host.call('workspace.readContext').catch(() => null)
+    const { workspaces } = await orca.host.call('workspace.list').catch(() => ({ workspaces: [] as { id: string; path?: string }[] }))
+    const ordered = [...workspaces].sort((a, b) => Number(b.id === focused?.workspaceId) - Number(a.id === focused?.workspaceId))
+    for (const ws of ordered.slice(0, 5)) {
+      try {
+        return await cliLauncher.createBrowserTab(url, focus, worktreeSelector(ws.id, ws.path))
+      } catch {
+        // The next one.
+      }
+    }
+    throw first instanceof Error ? first : new Error(String(first))
+  }
+
   /** A loaded tab of the space; one is opened (not shown) when there is none. */
   async function spaceTab(space: string): Promise<string> {
     const tabs = await cliLauncher.browserTabs()
     const open = tabs.find((t) => onSpace(t.url, space) && !t.loadError)
     if (open) return open.browserPageId
-    const page = await cliLauncher.createBrowserTab(`https://${space}/dashboard`)
+    const page = await openSpaceTab(`https://${space}/dashboard`)
     // Wait for it to load (and to land on the login page, when the browser is not signed in).
     for (let i = 0; i < 40; i++) {
       const tab = (await cliLauncher.browserTabs()).find((t) => t.browserPageId === page)
@@ -890,7 +914,13 @@ ${urls.join(' ')}`
 
   orca.panels.handle('ai.open', async ({ threadId }) => {
     const { space } = await creds()
-    const page = await spaceTab(space)
+    const open = (await cliLauncher.browserTabs()).find((t) => onSpace(t.url, space) && !t.loadError)
+    if (!open) {
+      // A new tab shows at once (to sign in there), not once it has loaded.
+      await openSpaceTab(`https://${space}/dashboard`, true)
+      return { opened: true as const }
+    }
+    const page = open.browserPageId
     // The web chat reopens on the thread kept in this session key, then the widget opens.
     const thread = JSON.stringify({ open: true, threadId: threadId ?? undefined })
     await cliLauncher

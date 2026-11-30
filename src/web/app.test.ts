@@ -267,14 +267,13 @@ test('every delete asks first, and No keeps things as they are', async () => {
   assert.deepEqual(ask.asked, ['Remove this account?', 'Clear the audit log?', 'Unlink this worktree from APP-1?', 'Remove this file from the comment?'])
 })
 
-test('Backlog AI: signed out of Orca’s browser, the robot still shows and opens the sign-in step', async () => {
+test('Backlog AI: signed out of Orca’s browser, the robot opens the step to sign in and check', async () => {
   let ai = { state: 'signedOut' }
   const fake = fakeHost({ 'auth.status': () => session, 'ai.status': () => ai, 'ai.history': () => ({ threads: [], usage: null }) })
   const app = new App(fake.host)
   await app.start()
   await settle()
   assert.equal(app.state.aiStatus, 'signedOut')
-  assert.ok(app.aiShown())
   app.openAi()
   assert.equal(app.state.screen, 'ai')
   // No chats asked for while signed out.
@@ -285,10 +284,25 @@ test('Backlog AI: signed out of Orca’s browser, the robot still shows and open
   await settle()
   assert.equal(app.state.aiStatus, 'available')
   assert.equal(fake.of('ai.history').length, 1)
-  // A space without the assistant hides it.
-  ai = { state: 'unavailable' }
-  await app.loadAiStatus(true)
-  assert.ok(!app.aiShown())
+})
+
+test('Backlog AI: when Orca’s browser cannot open the space, the computer’s browser does, with no error', async () => {
+  const opened: string[] = []
+  const fake = fakeHost({
+    'auth.status': () => session,
+    'ai.status': () => ({ state: 'signedOut' }),
+    'ai.open': () => {
+      throw new Error('No active worktree')
+    }
+  })
+  fake.host.openExternal = async (url) => (opened.push(url), { opened: true })
+  const app = new App(fake.host)
+  await app.start()
+  await settle()
+  await app.openAiOnWeb()
+  assert.deepEqual(opened, ['https://acme.backlog.com/dashboard'])
+  assert.equal(app.state.aiOpening, false)
+  assert.equal(app.state.notice, null)
 })
 
 test('Backlog AI: a "log in" answer from the chat turns the screen into the sign-in step', async () => {

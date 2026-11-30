@@ -160,6 +160,8 @@ export type State = {
   aiStatus: 'available' | 'unavailable' | 'signedOut' | 'unknown' | null
   /** Why the status could not be told (`unknown`). */
   aiStatusReason: string | null
+  /** The space's tab in Orca's browser is being opened. */
+  aiOpening: boolean
   aiChat: AiChat
   aiHistory: AiHistory | null
   aiShowHistory: boolean
@@ -243,6 +245,7 @@ export function initialState(): State {
     confirmClear: false,
     aiStatus: null,
     aiStatusReason: null,
+    aiOpening: false,
     aiChat: { threadId: null, title: null, turns: [] },
     aiHistory: null,
     aiShowHistory: false,
@@ -1344,15 +1347,6 @@ export class App {
     }
   }
 
-  /**
-   * The robot shows unless the space is known to lack Backlog AI: signed out of Orca's browser, or
-   * not yet told, it opens the step that says to sign in there.
-   */
-  aiShown(): boolean {
-    const status = this.state.aiStatus
-    return status === 'available' || status === 'signedOut' || status === 'unknown'
-  }
-
   openAi(): void {
     this.goTo('ai')
     if (this.state.aiStatus === 'available') void this.loadAiHistory()
@@ -1428,11 +1422,20 @@ export class App {
     void this.loadAiHistory()
   }
 
+  /**
+   * Shows the space in Orca's browser (to sign in, or the web chat); when Orca's browser cannot
+   * take it, the computer's browser opens it instead of an error.
+   */
   async openAiOnWeb(): Promise<void> {
+    if (this.state.aiOpening) return
+    this.set({ aiOpening: true })
     try {
-      await this.host.request('ai.open', { threadId: this.state.aiChat.threadId }, { timeoutMs: 60_000 })
-    } catch (error) {
-      this.say('ai', 'danger', message(error))
+      await this.host.request('ai.open', { threadId: this.state.aiChat.threadId }, { timeoutMs: 90_000 })
+    } catch {
+      const space = this.state.session?.space
+      if (space) await this.host.openExternal(`https://${space}/dashboard`).catch(() => undefined)
+    } finally {
+      this.set({ aiOpening: false })
     }
   }
 }

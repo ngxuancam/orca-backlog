@@ -39,21 +39,25 @@ function AiSignIn() {
   return (
     <div class="ai-signin">
       <Icon name="bot" size={28} />
-      <h2>Sign in to Backlog in Orca</h2>
-      <p class="muted">
-        Backlog AI uses your Backlog web login in Orca's browser, not the API key. Sign in to {space} in the tab that opens,
-        then check again.
-      </p>
-      {s.aiStatus === 'unknown' && s.aiStatusReason ? <p class="muted small">Could not tell: {s.aiStatusReason}</p> : null}
+      <h2>{s.aiStatus === 'unavailable' ? 'Backlog AI is not turned on here' : 'Check Backlog AI'}</h2>
+      {s.aiStatus === 'unavailable' ? (
+        <p class="muted">
+          {space} does not offer Backlog AI to you yet: it needs the Premium plan or higher, turned on by a space administrator.
+        </p>
+      ) : (
+        <p class="muted">
+          Backlog AI uses your Backlog web login in Orca's browser, not the API key. Open the browser, sign in to {space}, then
+          check again.
+        </p>
+      )}
       <div class="row wrap center">
-        <Button variant="primary" icon="external" onClick={() => void app.openAiOnWeb()}>
-          Sign in in Orca's browser
+        <Button variant="primary" icon="external" disabled={s.aiOpening} onClick={() => void app.openAiOnWeb()}>
+          {s.aiOpening ? 'Opening…' : 'Open browser'}
         </Button>
         <Button icon="refresh" disabled={checking} onClick={() => void check()}>
           {checking ? 'Checking…' : 'Check again'}
         </Button>
       </div>
-      <Notice place="ai" />
     </div>
   )
 }
