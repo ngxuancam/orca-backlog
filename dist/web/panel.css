@@ -2049,3 +2049,26 @@ td .priority-label {
 .mcp-row .link-sub.tone-warning {
   color: var(--warning);
 }
+
+/* --- Backlog AI before signing in to Orca's browser ----------------------------------------- */
+
+.ai-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 440px;
+  margin: 48px auto;
+  padding-inline: 16px;
+  text-align: center;
+}
+.ai-signin h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.ai-signin p {
+  margin: 0;
+}
+.icon-btn.needs-sign-in {
+  opacity: 0.6;
+}

@@ -275,6 +275,21 @@ test('asks Backlog AI in a tab of the space, opening one when there is none', as
   assert.deepEqual(worker.refusals, [])
 })
 
+test('Backlog AI: a status that cannot be read says why, instead of hiding the button quietly', async () => {
+  stubBacklog()
+  cliLauncher.browserTabs = async () => [{ browserPageId: 'p1', url: 'https://acme.backlog.com/dashboard', loaded: true }]
+  cliLauncher.evalInTab = async () => {
+    throw new Error('orca eval timed out')
+  }
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  assert.deepEqual(await worker.request('ai.status', { recheck: true }), { state: 'unknown', reason: 'orca eval timed out' })
+  cliLauncher.evalInTab = async () => 'not json'
+  const odd = await worker.request('ai.status', { recheck: true })
+  assert.equal(odd.state, 'unknown')
+  assert.match(odd.reason ?? '', /acme\.backlog\.com answered "not json"/)
+})
+
 test('Backlog AI: availability is remembered; history and a chat come from the space tab', async () => {
   stubBacklog()
   let status = JSON.stringify({ state: 'available' })

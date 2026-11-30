@@ -378,7 +378,8 @@ declare module 'orca' {
      * Whether this user can use the assistant: from a page of the space in Orca's browser (one is
      * opened, unshown, the first time). Remembered for a day; `recheck` looks again.
      */
-    'ai.status': { input: { recheck?: boolean }; output: { state: 'available' | 'unavailable' | 'signedOut' | 'unknown' } }
+    /** `reason`: why it could not be told (state `unknown`), to show instead of failing quietly. */
+    'ai.status': { input: { recheck?: boolean }; output: { state: 'available' | 'unavailable' | 'signedOut' | 'unknown'; reason?: string } }
     /** The chats with the assistant, newest first, and how much of the month's credit is used. */
     'ai.history': {
       output: { threads: { id: string; title: string; updated: number }[]; usage: { state: string; percent: number | null } | null }

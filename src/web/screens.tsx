@@ -42,7 +42,14 @@ export function TopBar({ title, back, children }: { title: string; back?: () => 
         </h1>
         <div class="topbar-actions">
           {children}
-          {s.aiStatus === 'available' && s.screen !== 'ai' ? <IconButton icon="bot" label="Ask Backlog AI" onClick={() => app.openAi()} /> : null}
+          {app.aiShown() && s.screen !== 'ai' ? (
+            <IconButton
+              icon="bot"
+              label={s.aiStatus === 'available' ? 'Ask Backlog AI' : "Backlog AI: sign in to Backlog in Orca's browser"}
+              class={s.aiStatus === 'available' ? undefined : 'needs-sign-in'}
+              onClick={() => app.openAi()}
+            />
+          ) : null}
           <IconButton icon="refresh" label="Refresh" onClick={() => app.refresh()} />
           {s.screen !== 'settings' ? <IconButton icon="settings" label="Settings" onClick={() => app.openSettings()} /> : null}
         </div>
@@ -166,12 +173,18 @@ function MyPullRequests() {
 
 function AiSignInHint() {
   const [s, app] = useApp()
-  if (s.aiStatus !== 'signedOut') return null
+  if (s.aiStatus !== 'signedOut' && s.aiStatus !== 'unknown') return null
   return (
     <div class="hint-row">
-      <span class="muted">Sign in to Backlog in Orca's browser to see whether Backlog AI is available.</span>
+      {s.aiStatus === 'signedOut' ? (
+        <span class="muted">Sign in to Backlog in Orca's browser to see whether Backlog AI is available.</span>
+      ) : (
+        <span class="muted" title={s.aiStatusReason ?? undefined}>
+          Could not tell whether Backlog AI is available{s.aiStatusReason ? `: ${s.aiStatusReason}` : '.'}
+        </span>
+      )}
       <Button size="sm" variant="ghost" icon="external" onClick={() => void app.openAiOnWeb()}>
-        Sign in
+        {s.aiStatus === 'signedOut' ? 'Sign in' : 'Open on web'}
       </Button>
       <Button size="sm" variant="ghost" icon="refresh" onClick={() => void app.loadAiStatus(true)}>
         Check again

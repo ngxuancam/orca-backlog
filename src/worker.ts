@@ -843,15 +843,19 @@ ${urls.join(' ')}`
     const saved = (await orca.storage.get(key)) as { state: AiStatus; at: number } | null
     if (!recheck && saved && Date.now() - saved.at < AI_STATUS_TTL) return { state: saved.state }
     let state: AiStatus
+    let reason: string | undefined
     try {
-      state = readStatus(await cliLauncher.evalInTab(await spaceTab(space), STATUS_EXPRESSION, 20_000))
-    } catch {
+      const read = await cliLauncher.evalInTab(await spaceTab(space), STATUS_EXPRESSION, 20_000)
+      state = readStatus(read)
+      if (state === 'unknown') reason = `the page of ${space} answered ${JSON.stringify(read)?.slice(0, 120) ?? 'nothing'}`
+    } catch (error) {
       state = 'unknown'
+      reason = (error as Error).message || String(error)
     }
     // Signed out or unreadable says nothing about the plan: keep what was known.
     if (state === 'available' || state === 'unavailable') await orca.storage.set(key, { state, at: Date.now() })
-    else if (saved && state === 'unknown') state = saved.state
-    return { state }
+    else if (saved && state === 'unknown') return { state: saved.state }
+    return reason ? { state, reason } : { state }
   })
 
   /** GETs under the chat's `/ai` in the space's tab; a signed-out answer brings the tab forward. */
