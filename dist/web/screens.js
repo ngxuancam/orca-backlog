@@ -16,7 +16,7 @@ export function TopBar({ title, back, children }) {
             h("h1", { class: "topbar-title", title: title }, title),
             h("div", { class: "topbar-actions" },
                 children,
-                s.aiStatus === 'available' && s.screen !== 'ai' ? h(IconButton, { icon: "bot", label: "Ask Backlog AI", onClick: () => app.openAi() }) : null,
+                app.aiShown() && s.screen !== 'ai' ? (h(IconButton, { icon: "bot", label: s.aiStatus === 'available' ? 'Ask Backlog AI' : "Backlog AI: sign in to Backlog in Orca's browser", class: s.aiStatus === 'available' ? undefined : 'needs-sign-in', onClick: () => app.openAi() })) : null,
                 h(IconButton, { icon: "refresh", label: "Refresh", onClick: () => app.refresh() }),
                 s.screen !== 'settings' ? h(IconButton, { icon: "settings", label: "Settings", onClick: () => app.openSettings() }) : null))));
 }
@@ -101,11 +101,13 @@ function MyPullRequests() {
 // --- Home ----------------------------------------------------------------------------------------
 function AiSignInHint() {
     const [s, app] = useApp();
-    if (s.aiStatus !== 'signedOut')
+    if (s.aiStatus !== 'signedOut' && s.aiStatus !== 'unknown')
         return null;
     return (h("div", { class: "hint-row" },
-        h("span", { class: "muted" }, "Sign in to Backlog in Orca's browser to see whether Backlog AI is available."),
-        h(Button, { size: "sm", variant: "ghost", icon: "external", onClick: () => void app.openAiOnWeb() }, "Sign in"),
+        s.aiStatus === 'signedOut' ? (h("span", { class: "muted" }, "Sign in to Backlog in Orca's browser to see whether Backlog AI is available.")) : (h("span", { class: "muted", title: s.aiStatusReason ?? undefined },
+            "Could not tell whether Backlog AI is available",
+            s.aiStatusReason ? `: ${s.aiStatusReason}` : '.')),
+        h(Button, { size: "sm", variant: "ghost", icon: "external", onClick: () => void app.openAiOnWeb() }, s.aiStatus === 'signedOut' ? 'Sign in' : 'Open on web'),
         h(Button, { size: "sm", variant: "ghost", icon: "refresh", onClick: () => void app.loadAiStatus(true) }, "Check again")));
 }
 /** Shown once an agent is on this computer and none can read Backlog yet; "Not now" is kept. */

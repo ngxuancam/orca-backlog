@@ -158,6 +158,8 @@ export type State = {
   confirmClear: boolean
 
   aiStatus: 'available' | 'unavailable' | 'signedOut' | 'unknown' | null
+  /** Why the status could not be told (`unknown`). */
+  aiStatusReason: string | null
   aiChat: AiChat
   aiHistory: AiHistory | null
   aiShowHistory: boolean
@@ -240,6 +242,7 @@ export function initialState(): State {
     audit: null,
     confirmClear: false,
     aiStatus: null,
+    aiStatusReason: null,
     aiChat: { threadId: null, title: null, turns: [] },
     aiHistory: null,
     aiShowHistory: false,
@@ -1334,15 +1337,38 @@ export class App {
 
   async loadAiStatus(recheck = false): Promise<void> {
     try {
-      this.set({ aiStatus: (await this.host.request('ai.status', { recheck }, { timeoutMs: 60_000 })).state })
-    } catch {
-      this.set({ aiStatus: 'unknown' })
+      const { state, reason } = await this.host.request('ai.status', { recheck }, { timeoutMs: 60_000 })
+      this.set({ aiStatus: state, aiStatusReason: reason ?? null })
+    } catch (error) {
+      this.set({ aiStatus: 'unknown', aiStatusReason: message(error) })
     }
+  }
+
+  /**
+   * The robot shows unless the space is known to lack Backlog AI: signed out of Orca's browser, or
+   * not yet told, it opens the step that says to sign in there.
+   */
+  aiShown(): boolean {
+    const status = this.state.aiStatus
+    return status === 'available' || status === 'signedOut' || status === 'unknown'
   }
 
   openAi(): void {
     this.goTo('ai')
-    void this.loadAiHistory()
+    if (this.state.aiStatus === 'available') void this.loadAiHistory()
+  }
+
+  /** After signing in (or a failed check): asks again, and loads the chats once it is there. */
+  async checkAiAgain(): Promise<void> {
+    await this.loadAiStatus(true)
+    if (this.state.aiStatus === 'available' && this.state.screen === 'ai') void this.loadAiHistory()
+  }
+
+  /** A failure from the chat; "log in" turns the screen into the sign-in step. */
+  #aiFailed(error: unknown): void {
+    const text = message(error)
+    if (/^Log in to /.test(text)) this.set({ aiStatus: 'signedOut', aiStatusReason: null })
+    else this.say('ai', 'danger', text)
   }
 
   newAiChat(): void {
@@ -1356,7 +1382,7 @@ export class App {
       const title = history.threads.find((t) => t.id === chat.threadId)?.title
       this.set({ aiHistory: history, ...(title && title !== chat.title ? { aiChat: { ...chat, title } } : {}) })
     } catch (error) {
-      this.say('ai', 'danger', message(error))
+      this.#aiFailed(error)
     }
   }
 
@@ -1367,7 +1393,7 @@ export class App {
       const { turns, more } = await this.host.request('ai.thread', { threadId: thread.id }, { timeoutMs: 60_000 })
       this.set({ aiChat: { threadId: thread.id, title: thread.title, turns, more } })
     } catch (error) {
-      this.say('ai', 'danger', message(error))
+      this.#aiFailed(error)
     } finally {
       this.set({ aiLoading: null })
     }
@@ -1387,7 +1413,7 @@ export class App {
       else void this.loadAiHistory()
     } catch (error) {
       if (!this.state.aiDraft) this.set({ aiDraft: question })
-      this.say('ai', 'danger', message(error))
+      this.#aiFailed(error)
     } finally {
       this.set({ aiAsking: null })
     }

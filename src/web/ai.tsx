@@ -1,8 +1,8 @@
 // Backlog AI, laid out like Backlog's chat: the history beside the chat when the panel is wide
 // (a toggle when narrow), questions in bubbles on the right, answers on the left, the box at the
 // bottom, and the view kept at the newest message.
-import { h } from './vendor/preact.js'
-import { useEffect, useRef } from './vendor/hooks.js'
+import { Fragment, h } from './vendor/preact.js'
+import { useEffect, useRef, useState } from './vendor/hooks.js'
 import { ago, toolLabel, type AiTurn } from './app.js'
 import { Icon } from './icons.js'
 import { Markdown } from './markdown.js'
@@ -17,6 +17,44 @@ function CreditNotice() {
     <Callout tone="danger" title="Out of AI credits for the month">{`Backlog AI is unavailable until the 1st of next month${used}.`}</Callout>
   ) : (
     <Callout tone="warning" title="You're almost out of AI credits for the month">{`Once the limit is hit, your organization loses the assistant until the 1st of next month${used}.`}</Callout>
+  )
+}
+
+/**
+ * Backlog AI signs in with the Backlog web login in Orca's browser, not the API key: until that
+ * tab is signed in (or while that could not be told), the screen says so instead of the chat.
+ */
+function AiSignIn() {
+  const [s, app] = useApp()
+  const [checking, setChecking] = useState(false)
+  const space = s.session?.space ?? 'your space'
+  const check = async () => {
+    setChecking(true)
+    try {
+      await app.checkAiAgain()
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <div class="ai-signin">
+      <Icon name="bot" size={28} />
+      <h2>Sign in to Backlog in Orca</h2>
+      <p class="muted">
+        Backlog AI uses your Backlog web login in Orca's browser, not the API key. Sign in to {space} in the tab that opens,
+        then check again.
+      </p>
+      {s.aiStatus === 'unknown' && s.aiStatusReason ? <p class="muted small">Could not tell: {s.aiStatusReason}</p> : null}
+      <div class="row wrap center">
+        <Button variant="primary" icon="external" onClick={() => void app.openAiOnWeb()}>
+          Sign in in Orca's browser
+        </Button>
+        <Button icon="refresh" disabled={checking} onClick={() => void check()}>
+          {checking ? 'Checking…' : 'Check again'}
+        </Button>
+      </div>
+      <Notice place="ai" />
+    </div>
   )
 }
 
@@ -98,12 +136,19 @@ export function AiView() {
             {title}
           </h1>
           <div class="topbar-actions">
-            <IconButton icon="history" label="Chat history" active={s.aiShowHistory} class="history-toggle" onClick={() => app.set({ aiShowHistory: !s.aiShowHistory })} />
-            <IconButton icon="plus" label="New chat" disabled={!!s.aiAsking} onClick={() => app.newAiChat()} />
-            <IconButton icon="external" label="Open in Backlog" onClick={() => void app.openAiOnWeb()} />
+            {s.aiStatus === 'available' ? (
+              <>
+                <IconButton icon="history" label="Chat history" active={s.aiShowHistory} class="history-toggle" onClick={() => app.set({ aiShowHistory: !s.aiShowHistory })} />
+                <IconButton icon="plus" label="New chat" disabled={!!s.aiAsking} onClick={() => app.newAiChat()} />
+                <IconButton icon="external" label="Open in Backlog" onClick={() => void app.openAiOnWeb()} />
+              </>
+            ) : null}
           </div>
         </div>
       </header>
+      {s.aiStatus !== 'available' ? (
+        <AiSignIn />
+      ) : (
       <div class="ai-layout">
         <History />
         <div class="ai-chat">
@@ -170,6 +215,7 @@ export function AiView() {
           </div>
         </div>
       </div>
+      )}
     </div>
   )
 }

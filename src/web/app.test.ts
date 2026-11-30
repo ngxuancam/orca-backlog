@@ -266,3 +266,46 @@ test('every delete asks first, and No keeps things as they are', async () => {
   assert.deepEqual(fake.of('files.drop'), [{ ids: ['f1'] }])
   assert.deepEqual(ask.asked, ['Remove this account?', 'Clear the audit log?', 'Unlink this worktree from APP-1?', 'Remove this file from the comment?'])
 })
+
+test('Backlog AI: signed out of Orca’s browser, the robot still shows and opens the sign-in step', async () => {
+  let ai = { state: 'signedOut' }
+  const fake = fakeHost({ 'auth.status': () => session, 'ai.status': () => ai, 'ai.history': () => ({ threads: [], usage: null }) })
+  const app = new App(fake.host)
+  await app.start()
+  await settle()
+  assert.equal(app.state.aiStatus, 'signedOut')
+  assert.ok(app.aiShown())
+  app.openAi()
+  assert.equal(app.state.screen, 'ai')
+  // No chats asked for while signed out.
+  assert.equal(fake.of('ai.history').length, 0)
+  // Signed in now: checking again loads them.
+  ai = { state: 'available' }
+  await app.checkAiAgain()
+  await settle()
+  assert.equal(app.state.aiStatus, 'available')
+  assert.equal(fake.of('ai.history').length, 1)
+  // A space without the assistant hides it.
+  ai = { state: 'unavailable' }
+  await app.loadAiStatus(true)
+  assert.ok(!app.aiShown())
+})
+
+test('Backlog AI: a "log in" answer from the chat turns the screen into the sign-in step', async () => {
+  const fake = fakeHost({
+    'auth.status': () => session,
+    'ai.status': () => ({ state: 'available' }),
+    'ai.history': () => ({ threads: [], usage: null }),
+    'ai.ask': () => {
+      throw new Error("Log in to acme.backlog.com in Orca's browser (the tab that just opened), then ask again.")
+    }
+  })
+  const app = new App(fake.host)
+  await app.start()
+  await settle()
+  app.openAi()
+  app.set({ aiDraft: 'Open bugs?' })
+  await app.askAi()
+  assert.equal(app.state.aiStatus, 'signedOut')
+  assert.equal(app.state.aiDraft, 'Open bugs?')
+})
