@@ -16,7 +16,7 @@ export function TopBar({ title, back, children }) {
             h("h1", { class: "topbar-title", title: title }, title),
             h("div", { class: "topbar-actions" },
                 children,
-                app.aiShown() && s.screen !== 'ai' ? (h(IconButton, { icon: "bot", label: s.aiStatus === 'available' ? 'Ask Backlog AI' : "Backlog AI: sign in to Backlog in Orca's browser", class: s.aiStatus === 'available' ? undefined : 'needs-sign-in', onClick: () => app.openAi() })) : null,
+                s.screen !== 'ai' ? h(IconButton, { icon: "bot", label: "Backlog AI", onClick: () => app.openAi() }) : null,
                 h(IconButton, { icon: "refresh", label: "Refresh", onClick: () => app.refresh() }),
                 s.screen !== 'settings' ? h(IconButton, { icon: "settings", label: "Settings", onClick: () => app.openSettings() }) : null))));
 }
@@ -99,17 +99,6 @@ function MyPullRequests() {
         h(Notice, { place: "myPullRequests" })));
 }
 // --- Home ----------------------------------------------------------------------------------------
-function AiSignInHint() {
-    const [s, app] = useApp();
-    if (s.aiStatus !== 'signedOut' && s.aiStatus !== 'unknown')
-        return null;
-    return (h("div", { class: "hint-row" },
-        s.aiStatus === 'signedOut' ? (h("span", { class: "muted" }, "Sign in to Backlog in Orca's browser to see whether Backlog AI is available.")) : (h("span", { class: "muted", title: s.aiStatusReason ?? undefined },
-            "Could not tell whether Backlog AI is available",
-            s.aiStatusReason ? `: ${s.aiStatusReason}` : '.')),
-        h(Button, { size: "sm", variant: "ghost", icon: "external", onClick: () => void app.openAiOnWeb() }, s.aiStatus === 'signedOut' ? 'Sign in' : 'Open on web'),
-        h(Button, { size: "sm", variant: "ghost", icon: "refresh", onClick: () => void app.loadAiStatus(true) }, "Check again")));
-}
 /** Shown once an agent is on this computer and none can read Backlog yet; "Not now" is kept. */
 function McpHint() {
     const [s, app] = useApp();
@@ -136,7 +125,6 @@ export function HomeView({ me }) {
         h("div", { class: "screen-body" },
             h(AccountPicker, { me: me }),
             h(McpHint, null),
-            h(AiSignInHint, null),
             h(Section, { id: "projects", title: "Projects", count: projects?.length }, !projects ? (h(Spinner, { label: "Loading projects" })) : !projects.length ? (h(Empty, { icon: "folder" }, "No projects: this account is not in any Backlog project.")) : (h("div", { class: "project-grid" }, projects.map((p) => (h("button", { key: p.value, type: "button", class: "project-card", onClick: () => app.openProject(p.value), onContextMenu: (e) => openMenu(e, [{ label: 'Open issues', icon: 'list', onSelect: () => app.openProject(p.value) }]) },
                 h("span", { class: "project-icon" }, p.label.replace(/\s*\(.*$/, '').slice(0, 1).toUpperCase()),
                 h("span", { class: "project-name" }, p.label))))))),

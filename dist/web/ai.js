@@ -34,18 +34,16 @@ function AiSignIn() {
     };
     return (h("div", { class: "ai-signin" },
         h(Icon, { name: "bot", size: 28 }),
-        h("h2", null, "Sign in to Backlog in Orca"),
-        h("p", { class: "muted" },
-            "Backlog AI uses your Backlog web login in Orca's browser, not the API key. Sign in to ",
+        h("h2", null, s.aiStatus === 'unavailable' ? 'Backlog AI is not turned on here' : 'Check Backlog AI'),
+        s.aiStatus === 'unavailable' ? (h("p", { class: "muted" },
             space,
-            " in the tab that opens, then check again."),
-        s.aiStatus === 'unknown' && s.aiStatusReason ? h("p", { class: "muted small" },
-            "Could not tell: ",
-            s.aiStatusReason) : null,
+            " does not offer Backlog AI to you yet: it needs the Premium plan or higher, turned on by a space administrator.")) : (h("p", { class: "muted" },
+            "Backlog AI uses your Backlog web login in Orca's browser, not the API key. Open the browser, sign in to ",
+            space,
+            ", then check again.")),
         h("div", { class: "row wrap center" },
-            h(Button, { variant: "primary", icon: "external", onClick: () => void app.openAiOnWeb() }, "Sign in in Orca's browser"),
-            h(Button, { icon: "refresh", disabled: checking, onClick: () => void check() }, checking ? 'Checking…' : 'Check again')),
-        h(Notice, { place: "ai" })));
+            h(Button, { variant: "primary", icon: "external", disabled: s.aiOpening, onClick: () => void app.openAiOnWeb() }, s.aiOpening ? 'Opening…' : 'Open browser'),
+            h(Button, { icon: "refresh", disabled: checking, onClick: () => void check() }, checking ? 'Checking…' : 'Check again'))));
 }
 function History() {
     const [s, app] = useApp();

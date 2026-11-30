@@ -275,6 +275,31 @@ test('asks Backlog AI in a tab of the space, opening one when there is none', as
   assert.deepEqual(worker.refusals, [])
 })
 
+test("Backlog AI's sign-in tab: shown at once; with no active workspace, in another one", async () => {
+  stubBacklog()
+  const tabs: { browserPageId: string; url: string; loaded: boolean }[] = []
+  const created: [string, boolean, string | undefined][] = []
+  cliLauncher.browserTabs = async () => tabs
+  cliLauncher.createBrowserTab = async (url, focus = false, worktree) => {
+    created.push([url, focus, worktree])
+    if (!worktree || worktree === 'active') throw new Error('No active worktree')
+    return 'p1'
+  }
+  cliLauncher.showBrowserTab = async () => undefined
+  const host = saved()
+  const worker = await mountWorker(main, { host })
+  await worker.request('auth.status')
+  assert.deepEqual(await worker.request('ai.open', { threadId: null }), { opened: true })
+  // Shown (focus) at once, in the focused workspace once "active" failed.
+  assert.deepEqual(created, [
+    ['https://acme.backlog.com/dashboard', true, undefined],
+    ['https://acme.backlog.com/dashboard', true, 'path:/r']
+  ])
+  // No workspace at all: the first failure goes back (the panel then opens the computer's browser).
+  host.respond('workspace.list', { workspaces: [], truncated: false })
+  await assert.rejects(worker.request('ai.open', { threadId: null }), /No active worktree/)
+})
+
 test('Backlog AI: a status that cannot be read says why, instead of hiding the button quietly', async () => {
   stubBacklog()
   cliLauncher.browserTabs = async () => [{ browserPageId: 'p1', url: 'https://acme.backlog.com/dashboard', loaded: true }]

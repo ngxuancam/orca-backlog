@@ -42,14 +42,7 @@ export function TopBar({ title, back, children }: { title: string; back?: () => 
         </h1>
         <div class="topbar-actions">
           {children}
-          {app.aiShown() && s.screen !== 'ai' ? (
-            <IconButton
-              icon="bot"
-              label={s.aiStatus === 'available' ? 'Ask Backlog AI' : "Backlog AI: sign in to Backlog in Orca's browser"}
-              class={s.aiStatus === 'available' ? undefined : 'needs-sign-in'}
-              onClick={() => app.openAi()}
-            />
-          ) : null}
+          {s.screen !== 'ai' ? <IconButton icon="bot" label="Backlog AI" onClick={() => app.openAi()} /> : null}
           <IconButton icon="refresh" label="Refresh" onClick={() => app.refresh()} />
           {s.screen !== 'settings' ? <IconButton icon="settings" label="Settings" onClick={() => app.openSettings()} /> : null}
         </div>
@@ -171,28 +164,6 @@ function MyPullRequests() {
 
 // --- Home ----------------------------------------------------------------------------------------
 
-function AiSignInHint() {
-  const [s, app] = useApp()
-  if (s.aiStatus !== 'signedOut' && s.aiStatus !== 'unknown') return null
-  return (
-    <div class="hint-row">
-      {s.aiStatus === 'signedOut' ? (
-        <span class="muted">Sign in to Backlog in Orca's browser to see whether Backlog AI is available.</span>
-      ) : (
-        <span class="muted" title={s.aiStatusReason ?? undefined}>
-          Could not tell whether Backlog AI is available{s.aiStatusReason ? `: ${s.aiStatusReason}` : '.'}
-        </span>
-      )}
-      <Button size="sm" variant="ghost" icon="external" onClick={() => void app.openAiOnWeb()}>
-        {s.aiStatus === 'signedOut' ? 'Sign in' : 'Open on web'}
-      </Button>
-      <Button size="sm" variant="ghost" icon="refresh" onClick={() => void app.loadAiStatus(true)}>
-        Check again
-      </Button>
-    </div>
-  )
-}
-
 /** Shown once an agent is on this computer and none can read Backlog yet; "Not now" is kept. */
 function McpHint() {
   const [s, app] = useApp()
@@ -229,7 +200,6 @@ export function HomeView({ me }: { me: Session }) {
       <div class="screen-body">
         <AccountPicker me={me} />
         <McpHint />
-        <AiSignInHint />
         <Section id="projects" title="Projects" count={projects?.length}>
           {!projects ? (
             <Spinner label="Loading projects" />

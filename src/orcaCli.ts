@@ -24,7 +24,9 @@ function orcaJson<T>(args: string[], timeout = 20_000): Promise<T> {
         if (parsed.ok) resolve(parsed.result)
         else reject(new Error(parsed.error?.message ?? `orca ${args.join(' ')} failed`))
       } catch {
-        reject(error ?? new Error(`orca ${args.join(' ')} printed no JSON`))
+        if ((error as { code?: unknown } | null)?.code === 'ENOENT') {
+          reject(new Error("Orca's command line (orca) was not found beside Orca nor on PATH; install it from Orca's settings."))
+        } else reject(error ?? new Error(`orca ${args.join(' ')} printed no JSON`))
       }
     })
   })
@@ -132,9 +134,9 @@ async function browserTabs(): Promise<BrowserTab[]> {
   return tabs
 }
 
-/** Opens a tab in the active workspace without showing it; answers its page id. */
-async function createBrowserTab(url: string, focus = false): Promise<string> {
-  const { browserPageId } = await orcaJson<{ browserPageId: string }>(['tab', 'create', '--url', url, '--worktree', 'active', ...(focus ? ['--focus'] : [])], 60_000)
+/** Opens a tab in a workspace (Orca's active one by default) without showing it; answers its page id. */
+async function createBrowserTab(url: string, focus = false, worktree = 'active'): Promise<string> {
+  const { browserPageId } = await orcaJson<{ browserPageId: string }>(['tab', 'create', '--url', url, '--worktree', worktree, ...(focus ? ['--focus'] : [])], 60_000)
   return browserPageId
 }
 
