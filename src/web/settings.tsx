@@ -1,4 +1,4 @@
-// Signing in, and Settings: accounts, adding one, the connection's certificates, the audit log
+// Signing in, and Settings: accounts, adding one, notifications, the connection's certificates, the audit log
 // and which account each Orca project uses.
 import { h } from './vendor/preact.js'
 import { useState } from './vendor/hooks.js'
@@ -180,6 +180,48 @@ function AuditLog() {
   )
 }
 
+const EVERY_MINUTES = [1, 2, 5, 10, 15, 30, 60]
+const every = (m: number) => (m < 60 ? `${m} minute${m === 1 ? '' : 's'}` : m === 60 ? '1 hour' : `${m / 60} hours`)
+
+/** Desktop notifications when an issue is assigned to me, checked on a timer. */
+function NotifySettings() {
+  const [s, app] = useApp()
+  const n = s.notify
+  if (!n) return s.notifyNote ? <Callout tone={s.notifyNote.tone}>{s.notifyNote.text}</Callout> : <Spinner label="Loading notification settings" />
+  const choices = EVERY_MINUTES.includes(n.everyMinutes) ? EVERY_MINUTES : [...EVERY_MINUTES, n.everyMinutes].sort((a, b) => a - b)
+  return (
+    <div class="stack">
+      <Checkbox
+        label="Notify me about new issues"
+        hint="When an issue is assigned to you, or added with you notified, in any of your accounts. Each one shows once; ones you already read in Backlog and your own changes are skipped."
+        checked={n.enabled}
+        onChange={(enabled) => void app.setNotify({ enabled })}
+      />
+      <Select
+        label="Check Backlog every"
+        value={String(n.everyMinutes)}
+        disabled={!n.enabled}
+        options={choices.map((m) => ({ value: String(m), label: every(m) }))}
+        onChange={(m) => void app.setNotify({ everyMinutes: Number(m) })}
+      />
+      <div class="muted small">
+        {n.enabled ? (n.lastCheck ? `Last checked ${ago(n.lastCheck)}.` : 'The first check runs shortly after Orca starts.') : 'Off: Backlog is not checked.'}
+        {n.shown ? ` ${n.shown} shown since Orca started.` : ''}
+      </div>
+      {n.error ? <Callout tone="danger" title="The last check failed">{n.error}</Callout> : null}
+      {s.notifyNote ? <Callout tone={s.notifyNote.tone}>{s.notifyNote.text}</Callout> : null}
+      <div class="row">
+        <Button icon="refresh" disabled={!n.enabled} onClick={() => void app.checkNotify()}>
+          Check now
+        </Button>
+        <Button variant="ghost" onClick={() => void app.testNotify()}>
+          Send a test notification
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 /** backlog-mcp-server for each agent on this computer, set up in one press. */
 function McpSettings() {
   const [s, app] = useApp()
@@ -268,6 +310,9 @@ export function SettingsView() {
         </Section>
         <Section id="settings.add" title="Add account">
           <AccountForm />
+        </Section>
+        <Section id="settings.notify" title="Notifications">
+          <NotifySettings />
         </Section>
         <Section id="settings.mcp" title="Backlog MCP for agents">
           <McpSettings />

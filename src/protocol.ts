@@ -52,6 +52,17 @@ export type IssueRun = {
   linked?: boolean
 }
 
+/** Desktop notifications of new issues (assigned to me, or added with me notified). */
+export type NotifySettings = { enabled: boolean; everyMinutes: number }
+export type NotifyStatus = NotifySettings & {
+  /** When every account was last checked in this run of the worker. */
+  lastCheck: number | null
+  /** Why the last check failed, per space. */
+  error: string | null
+  /** Notifications shown since the worker started. */
+  shown: number
+}
+
 export type AccountSettings = {
   accounts: Account[]
   /** Orca projects, each with the account it uses (`''`: the last used one). */
@@ -419,6 +430,13 @@ declare module 'orca' {
     'user.icon': { input: { userId: number }; output: { mime: string; data: string } }
     /** Sets the assignee of a pull request (by `PullRequest.key`, from an earlier list); `null` clears it. */
     'pullRequest.assign': { input: { key: string; assigneeId: number | null }; output: { ok: true } }
+    'notify.get': { output: NotifyStatus }
+    /** Turns notifications on or off, or changes how often (minutes, 1 to 1440) Backlog is checked. */
+    'notify.set': { input: Partial<NotifySettings>; output: NotifyStatus }
+    /** Checks every account for new issues now, showing any it finds. */
+    'notify.check': { output: NotifyStatus }
+    /** Shows a sample notification; `delivered` false when the OS kept it back. */
+    'notify.test': { output: { delivered: boolean } }
     /** Asks GitHub for a newer release now; the status bar item shows it when there is one. */
     'update.check': { output: { installed: string; newer: { version: string; url: string } | null } }
     /** backlog-mcp-server for each agent: on this computer, and set up or not (user-wide, Orca profiles, focused workspace). */

@@ -20,6 +20,8 @@ import type {
   McpAgent,
   McpPlace,
   Meta,
+  NotifySettings,
+  NotifyStatus,
   Option,
   PendingFile,
   PullRequest,
@@ -154,6 +156,9 @@ export type State = {
   settings: AccountSettings | null
   connection: CertificateStatus | null
   connectionTest: { tone: Tone; text: string } | null
+  notify: NotifyStatus | null
+  /** The outcome of Check now or a test notification, or why a change failed. */
+  notifyNote: { tone: Tone; text: string } | null
   audit: AuditEntry[] | null
   confirmClear: boolean
 
@@ -241,6 +246,8 @@ export function initialState(): State {
     settings: null,
     connection: null,
     connectionTest: null,
+    notify: null,
+    notifyNote: null,
     audit: null,
     confirmClear: false,
     aiStatus: null,
@@ -1279,6 +1286,7 @@ export class App {
   async loadSettings(): Promise<void> {
     void this.loadMcp()
     void this.loadConnection()
+    void this.loadNotify()
     void this.loadAudit()
     void this.loadFound()
     try {
@@ -1329,6 +1337,51 @@ export class App {
       this.set({ connectionTest: { tone: ok ? 'success' : 'danger', text } })
     } catch (error) {
       this.set({ connectionTest: { tone: 'danger', text: message(error) } })
+    }
+  }
+
+  async loadNotify(): Promise<void> {
+    try {
+      this.set({ notify: await this.host.request('notify.get') })
+    } catch (error) {
+      this.set({ notifyNote: { tone: 'danger', text: message(error) } })
+    }
+  }
+
+  async setNotify(part: Partial<NotifySettings>): Promise<void> {
+    this.set({ notifyNote: null })
+    try {
+      this.set({ notify: await this.host.request('notify.set', part) })
+    } catch (error) {
+      this.set({ notifyNote: { tone: 'danger', text: message(error) } })
+    }
+  }
+
+  async checkNotify(): Promise<void> {
+    const before = this.state.notify?.shown ?? 0
+    this.set({ notifyNote: { tone: 'neutral', text: 'Checking…' } })
+    try {
+      const notify = await this.host.request('notify.check')
+      const found = notify.shown - before
+      this.set({
+        notify,
+        notifyNote: notify.error ? null : { tone: 'success', text: found ? `Shown ${found} notification${found === 1 ? '' : 's'}.` : 'Nothing new.' }
+      })
+    } catch (error) {
+      this.set({ notifyNote: { tone: 'danger', text: message(error) } })
+    }
+  }
+
+  async testNotify(): Promise<void> {
+    try {
+      const { delivered } = await this.host.request('notify.test')
+      this.set({
+        notifyNote: delivered
+          ? { tone: 'success', text: 'Sent a test notification.' }
+          : { tone: 'warning', text: "The system did not show it: check that notifications are allowed for Orca in your OS settings." }
+      })
+    } catch (error) {
+      this.set({ notifyNote: { tone: 'danger', text: message(error) } })
     }
   }
 

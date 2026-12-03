@@ -179,7 +179,8 @@ export const requests = {
     { id: 'a1', at: now - 2 * hour, action: 'Commented on issue', api: 'POST /api/v2/issues/MOB-88/comments', target: 'MOB-88', details: 'comment "Can reproduce on iOS 18"', space: 'acme.backlog.com', ok: false, error: 'Backlog 403: No permission' }
   ],
   'launch.prompt': (input: { key: string; skill?: string }) => ({ prompt: input.skill ? `/${input.skill} ${input.key}` : `Work on Backlog issue ${input.key}` }),
-  'connection.get': () => ({ system: true, caFile: '', node: 146, systemCount: 61, fileCount: 0 })
+  'connection.get': () => ({ system: true, caFile: '', node: 146, systemCount: 61, fileCount: 0 }),
+  'notify.get': () => ({ enabled: true, everyMinutes: 5, lastCheck: now - 2 * 60_000, error: null, shown: 3 })
 }
 
 
