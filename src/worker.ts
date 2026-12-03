@@ -51,6 +51,7 @@ import { checkMerge, git, remoteFor } from './git'
 import { pasteFolder, picker } from './pick'
 import { isNewer, REPOSITORY, updateSource, type Release } from './updates'
 import { agentLabel, installFor, mcpStatus, removeFor, type PlaceResult } from './mcp'
+import { notifier } from './notify'
 import {
   askExpression,
   failureMessage,
@@ -164,6 +165,12 @@ const options = (items: (Named & { color?: string })[]): Option[] =>
   items.map((x) => ({ value: String(x.id), label: x.name, ...(x.color ? { color: x.color } : {}) }))
 const ids = (value: string | undefined) => (value ? value.split(',').map(Number).filter(Boolean) : undefined)
 
+/** Clears the worker's timers when Orca stops it. */
+let stopWorker = () => {}
+export function deactivate(): void {
+  stopWorker()
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   let current: { creds: Credentials; session: Session } | null = null
   /** Per-login caches: projects and statuses rarely change while the panel is open. */
@@ -174,6 +181,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   const accounts = accountStore(orca)
+  const notifications = notifier(orca, accounts)
+  stopWorker = () => notifications.stop()
   const audit = auditLog(orca)
   /** The space a change is made in, for the audit log. */
   const inSpace = (input: AuditInput): AuditInput => (current ? { space: current.session.space, ...input } : input)
@@ -591,6 +600,7 @@ ${urls.join(' ')}`
 
   orca.panels.handle('account.remove', async ({ id }) => {
     await audit.track({ action: 'Removed account', api: 'plugin storage and secrets (accounts)', target: id }, () => accounts.remove(id))
+    await notifications.forget(id)
     if (current?.session.accountId === id) current = null
     return changed()
   })
@@ -721,6 +731,26 @@ ${urls.join(' ')}`
     )
     return { agents: await mcpStatus(workspace) }
   })
+
+  // --- Notifications of new issues --------------------------------------------------------------
+  // Like the update check, this runs on its own while the plugin is enabled (src/notify.ts).
+
+  orca.panels.handle('notify.get', () => notifications.status())
+  orca.panels.handle('notify.set', (part) =>
+    audit.track(
+      {
+        action: 'Changed notification settings',
+        api: 'plugin storage (notify.settings)',
+        details: [part.enabled === undefined ? '' : `notifications ${part.enabled ? 'on' : 'off'}`, part.everyMinutes ? `every ${part.everyMinutes} min` : '']
+          .filter(Boolean)
+          .join('; ')
+      },
+      () => notifications.set(part)
+    )
+  )
+  orca.panels.handle('notify.check', () => notifications.check())
+  orca.panels.handle('notify.test', () => notifications.test())
+  notifications.start()
 
   // --- A newer release ------------------------------------------------------------------------
   // The status bar item shows only when GitHub has a newer release than the one installed; the

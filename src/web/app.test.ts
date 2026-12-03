@@ -323,3 +323,24 @@ test('Backlog AI: a "log in" answer from the chat turns the screen into the sign
   assert.equal(app.state.aiStatus, 'signedOut')
   assert.equal(app.state.aiDraft, 'Open bugs?')
 })
+
+test('notifications: Check now says how many it showed; a test the OS keeps back says where to look', async () => {
+  let shown = 0
+  const status = () => ({ enabled: true, everyMinutes: 5, lastCheck: 1, error: null, shown })
+  const fake = fakeHost({
+    'notify.get': status,
+    'notify.check': () => ((shown += 2), status()),
+    'notify.set': (part) => ({ ...status(), ...part }),
+    'notify.test': () => ({ delivered: false })
+  })
+  const app = new App(fake.host)
+  await app.loadNotify()
+  await app.checkNotify()
+  assert.equal(app.state.notifyNote?.text, 'Shown 2 notifications.')
+  await app.setNotify({ everyMinutes: 15 })
+  assert.equal(app.state.notify?.everyMinutes, 15)
+  assert.equal(app.state.notifyNote, null)
+  await app.testNotify()
+  // Read again: the assertion above narrowed the field to null.
+  assert.equal((app.state as { notifyNote: { tone: string } | null }).notifyNote?.tone, 'warning')
+})

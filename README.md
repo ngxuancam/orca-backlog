@@ -5,7 +5,7 @@
 **Your Nulab Backlog issues in Orca's sidebar.**<br>
 Find the ticket, read it, and hand it to an agent without leaving your workspace.
 
-[![Version](https://img.shields.io/badge/version-v0.3.17-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.18-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -106,6 +106,15 @@ light and dark themes, and starts an agent on the ticket in one click.
 - Each **Orca project remembers its account**: switch once while you're in it, or set it in ⚙ Settings.
   Moving to another workspace switches to its account by itself.
 
+### 🔔 Notifications
+
+- A desktop notification when an issue is **assigned to you** (or added with you notified), in any
+  of your accounts, even with the panel closed.
+- Each one shows once: the plugin remembers the last Backlog notification it saw per account, and
+  skips ones you already read in Backlog and changes you made yourself. Many at once become one.
+- Turn it off or choose how often Backlog is checked (1 minute to 1 hour, 5 by default) in
+  ⚙ Settings → Notifications, with **Check now** and a test notification.
+
 ## Install
 
 Requires **Orca 1.4.259** or later, on macOS, Windows or Linux.
@@ -118,7 +127,8 @@ Or in Orca: **Settings → Plugins → Add plugin → From a Git URL…** and pa
 `https://github.com/ngxuancam/orca-backlog`.
 
 Orca shows the access the plugin asks for (its own storage and encrypted secrets, reading and
-opening your workspaces, creating worktrees, starting agents) and asks you to approve it.
+opening your workspaces, creating worktrees, starting agents, showing desktop notifications) and
+asks you to approve it.
 
 Then open **Backlog Tasks** in the right sidebar and sign in with your space
 (`your-space.backlog.com`) and a personal API key from *Backlog → Personal settings → API*.
@@ -196,6 +206,8 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
   always holds.
 - Every few hours it asks GitHub for this plugin's latest release (no token, no data about you)
   and shows a status bar item only when a newer version is out; press it for the release notes.
+- With notifications on, it reads each account's Backlog notifications every few minutes (one
+  request per account), only while Orca runs.
 - The screenshots here come from mock data (a fictional "Acme Shop"): `node scripts/capture-store.mjs`
   retakes them all.
 - Each [release](https://github.com/ngxuancam/orca-backlog/releases) has the source as `.zip` and

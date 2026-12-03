@@ -76,6 +76,8 @@ export function initialState() {
         settings: null,
         connection: null,
         connectionTest: null,
+        notify: null,
+        notifyNote: null,
         audit: null,
         confirmClear: false,
         aiStatus: null,
@@ -1115,6 +1117,7 @@ export class App {
     async loadSettings() {
         void this.loadMcp();
         void this.loadConnection();
+        void this.loadNotify();
         void this.loadAudit();
         void this.loadFound();
         try {
@@ -1167,6 +1170,51 @@ export class App {
         }
         catch (error) {
             this.set({ connectionTest: { tone: 'danger', text: message(error) } });
+        }
+    }
+    async loadNotify() {
+        try {
+            this.set({ notify: await this.host.request('notify.get') });
+        }
+        catch (error) {
+            this.set({ notifyNote: { tone: 'danger', text: message(error) } });
+        }
+    }
+    async setNotify(part) {
+        this.set({ notifyNote: null });
+        try {
+            this.set({ notify: await this.host.request('notify.set', part) });
+        }
+        catch (error) {
+            this.set({ notifyNote: { tone: 'danger', text: message(error) } });
+        }
+    }
+    async checkNotify() {
+        const before = this.state.notify?.shown ?? 0;
+        this.set({ notifyNote: { tone: 'neutral', text: 'Checking…' } });
+        try {
+            const notify = await this.host.request('notify.check');
+            const found = notify.shown - before;
+            this.set({
+                notify,
+                notifyNote: notify.error ? null : { tone: 'success', text: found ? `Shown ${found} notification${found === 1 ? '' : 's'}.` : 'Nothing new.' }
+            });
+        }
+        catch (error) {
+            this.set({ notifyNote: { tone: 'danger', text: message(error) } });
+        }
+    }
+    async testNotify() {
+        try {
+            const { delivered } = await this.host.request('notify.test');
+            this.set({
+                notifyNote: delivered
+                    ? { tone: 'success', text: 'Sent a test notification.' }
+                    : { tone: 'warning', text: "The system did not show it: check that notifications are allowed for Orca in your OS settings." }
+            });
+        }
+        catch (error) {
+            this.set({ notifyNote: { tone: 'danger', text: message(error) } });
         }
     }
     async mapProject(projectId, accountId) {

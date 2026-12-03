@@ -698,3 +698,86 @@ test('links an existing worktree to an issue; pressing it shows its terminal, or
   )
   assert.deepEqual(worker.refusals, [])
 })
+
+test('notifies new issues once: the first check only takes a starting point; read, own and other notifications are skipped', async () => {
+  stubBacklog()
+  const stubbed = globalThis.fetch
+  /** Each space's notifications, by id; minId/order/count answered as Backlog does. */
+  const inbox: Record<string, unknown[]> = { 'acme.backlog.com': [], 'other.backlog.jp': [] }
+  const note = (id: number, reason: number, key: string, sender = 8, alreadyRead = false) => ({
+    id,
+    reason,
+    alreadyRead,
+    issue: { id: Number(key.replace(/\D/g, '')) + (key.startsWith('OTH') ? 1e6 : 0), issueKey: key, summary: `Summary of ${key}` },
+    sender: { id: sender, name: sender === 8 ? 'Boss' : 'Someone' }
+  })
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (url.pathname !== '/api/v2/notifications') return stubbed(input, init)
+    const minId = Number(url.searchParams.get('minId') ?? 0)
+    const desc = url.searchParams.get('order') === 'desc'
+    const list = (inbox[url.host] as { id: number }[]).filter((n) => n.id >= minId).sort((a, b) => (desc ? b.id - a.id : a.id - b.id))
+    return new Response(JSON.stringify(list.slice(0, Number(url.searchParams.get('count') ?? 20))), { status: 200 })
+  }) as typeof fetch
+
+  inbox['acme.backlog.com'] = [note(100, 1, 'APP-1')]
+  const host = saved()
+  host.respond('notifications.show', { delivered: true })
+  const worker = await mountWorker(main, { host })
+
+  // First check: where each inbox stands now, nothing shown.
+  await worker.request('notify.check')
+  assert.equal(host.callsOf('notifications.show').length, 0)
+  assert.equal(host.data().storage['notify.last.acme.backlog.com.7'], 100)
+  assert.equal(host.data().storage['notify.last.other.backlog.jp.9'], 0)
+
+  inbox['acme.backlog.com']!.push(
+    note(101, 1, 'APP-2'), // assigned to me: shown
+    note(102, 2, 'APP-3'), // a comment: not a new task
+    note(103, 1, 'APP-4', 7), // I assigned it to myself
+    note(104, 1, 'APP-5', 8, true), // already read in Backlog
+    note(105, 3, 'APP-2') // the same issue again
+  )
+  inbox['other.backlog.jp']!.push(note(1, 3, 'OTH-1'))
+  const status = await worker.request('notify.check')
+  assert.equal(status.error, null)
+  assert.equal(status.shown, 2)
+  assert.deepEqual(host.callsOf('notifications.show'), [
+    { title: 'APP-2: assigned to you', body: 'Summary of APP-2\nBoss · acme.backlog.com' },
+    { title: 'OTH-1: new issue', body: 'Summary of OTH-1\nBoss · other.backlog.jp' }
+  ])
+  assert.equal(host.data().storage['notify.last.acme.backlog.com.7'], 105)
+
+  // Nothing new: nothing shown again.
+  await worker.request('notify.check')
+  assert.equal(host.callsOf('notifications.show').length, 2)
+
+  // Many at once: one notification sums them up.
+  inbox['acme.backlog.com']!.push(...[201, 202, 203, 204].map((id) => note(id, 1, `APP-${id}`)))
+  await worker.request('notify.check')
+  assert.deepEqual(host.callsOf('notifications.show').at(-1), {
+    title: '4 new Backlog issues · acme.backlog.com',
+    body: 'APP-201, APP-202, APP-203, APP-204'
+  })
+
+  // A removed account forgets where its inbox stood.
+  await worker.request('account.remove', { id: OTHER })
+  assert.equal(host.data().storage['notify.last.other.backlog.jp.9'], undefined)
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('notification settings: on by default every 5 minutes; changes are kept, bounded and logged', async () => {
+  stubBacklog()
+  const host = saved()
+  const worker = await mountWorker(main, { host })
+  const start = await worker.request('notify.get')
+  assert.deepEqual({ enabled: start.enabled, everyMinutes: start.everyMinutes }, { enabled: true, everyMinutes: 5 })
+  const off = await worker.request('notify.set', { enabled: false, everyMinutes: 0 })
+  assert.deepEqual({ enabled: off.enabled, everyMinutes: off.everyMinutes }, { enabled: false, everyMinutes: 1 })
+  assert.deepEqual(host.data().storage['notify.settings'], { enabled: false, everyMinutes: 1 })
+  assert.equal((await worker.request('notify.set', { everyMinutes: 30 })).everyMinutes, 30)
+  assert.equal((await worker.request('audit.list'))[0]!.action, 'Changed notification settings')
+  host.respond('notifications.show', { delivered: false })
+  assert.deepEqual(await worker.request('notify.test'), { delivered: false })
+  assert.deepEqual(worker.refusals, [])
+})
