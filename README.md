@@ -5,7 +5,9 @@
 **Your Nulab Backlog issues in Orca's sidebar.**<br>
 Find the ticket, read it, and hand it to an agent without leaving your workspace.
 
-[![Version](https://img.shields.io/badge/version-v0.3.18-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+<sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
+
+[![Version](https://img.shields.io/badge/version-v0.3.19-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -138,10 +140,12 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
 - **Right-click** (or ⋯) any issue, pull request, link, worktree, comment or attachment for its
   actions; drag a column's edge to size it (double-click for the default); every dropdown has a
   search box (accents and case ignored); paste (Ctrl+V) or drop images straight into a comment.
-- **Already use [backlog-mcp-server](https://github.com/nulab/backlog-mcp-server)?** The Connect
-  screen lists every `BACKLOG_DOMAIN` / `BACKLOG_API_KEY` entry it finds (Claude, Cursor, Windsurf,
-  Gemini, Codex, VS Code, and the workspace's `.mcp.json`); press one to sign in. Keys stay in the
-  plugin's worker; the panel only shows their last four characters.
+- **Already use [backlog-mcp-server](https://github.com/nulab/backlog-mcp-server)?** Press
+  *Import from another app* on the Connect screen (or in *Settings → Add account*). Only then does
+  the plugin read the MCP configs of Claude, Cursor, Windsurf, Gemini, Codex, VS Code and the
+  workspace's `.mcp.json`; it lists each `BACKLOG_DOMAIN` / `BACKLOG_API_KEY` entry with the app,
+  file and space it came from, and signs in with the one you pick. It never reads them on its own.
+  Keys stay in the plugin's worker; the panel only shows their last four characters.
 - **Let your agents read Backlog:** *Settings → Backlog MCP for agents* sets backlog-mcp-server up
   for Claude Code, Codex and Gemini CLI (through their own `mcp add`) and Cursor (`~/.cursor/mcp.json`)
   with the account in use, after a yes: user-wide, in every Orca Claude profile (Orca starts Claude
@@ -202,6 +206,10 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
 - The plugin talks to your Backlog space directly from your computer, with the same API calls
   nulab/backlog-mcp-server makes. API keys stay in Orca's encrypted plugin secrets; nothing is
   sent anywhere else, and there is no tracking.
+- It reads other apps' MCP configs only when you press *Import from another app*, and imports only
+  the key you pick from the list.
+- It asks for the `terminal:send` capability only to open a terminal in a worktree that has none,
+  when you press a worktree of an issue; it never types into a terminal.
 - It never writes into its own plugin folder, so Orca's integrity check of an installed copy
   always holds.
 - Every few hours it asks GitHub for this plugin's latest release (no token, no data about you)
@@ -256,7 +264,8 @@ badge), merge, then push a `vX.Y.Z` tag: a workflow attaches the archives and ch
 
 [MIT](LICENSE) © ngxuancam
 
-Backlog is a product of Nulab Inc. This plugin is an independent project, not made or endorsed by Nulab.
+Backlog is a product and trademark of Nulab Inc. This is an unofficial community plugin: an
+independent project, not made, endorsed or supported by Nulab.
 
 ---
 

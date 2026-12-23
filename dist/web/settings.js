@@ -6,19 +6,32 @@ import { ago } from './app.js';
 import { Icon } from './icons.js';
 import { TopBar } from './screens.js';
 import { Badge, Button, Callout, Checkbox, cx, Empty, Notice, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js';
+/**
+ * Keys from other apps' backlog-mcp-server configs. Nothing is read until the person presses
+ * Import from another app; then each key shows its app, file and space, and they pick one.
+ */
 function FoundCredentials() {
     const [s, app] = useApp();
     const list = s.found;
+    if (list === null) {
+        return (h("div", { class: "stack" },
+            h(Button, { icon: "download", onClick: () => void app.loadFound() }, "Import from another app"),
+            h("span", { class: "muted small" }, "Already use backlog-mcp-server? This looks for its key in Claude, Cursor, Windsurf, Gemini, Codex and VS Code configs, and in this workspace's .mcp.json, and lets you pick one. Nothing is read until you press it.")));
+    }
     return (h("div", { class: "stack" },
         h("div", { class: "row between" },
-            h("span", { class: "label-strong" }, "Found on this computer"),
-            h(IconButton, { icon: "refresh", label: "Scan again", disabled: !list, onClick: () => void app.loadFound() })),
-        !list ? (h(Spinner, { label: "Looking for backlog-mcp-server configs" })) : list.length ? (h("div", { class: "link-list" }, list.map((c) => (h("div", { key: c.id, class: "link-row" },
+            h("span", { class: "label-strong" }, "Pick a key to import"),
+            h("div", { class: "row" },
+                h(IconButton, { icon: "refresh", label: "Look again", disabled: list === 'loading', onClick: () => void app.loadFound() }),
+                h(IconButton, { icon: "close", label: "Close", onClick: app.closeFound }))),
+        list === 'loading' ? (h(Spinner, { label: "Looking for backlog-mcp-server configs" })) : list.length ? (h("div", { class: "link-list" }, list.map((c) => (h("div", { key: c.id, class: "link-row" },
             h("button", { type: "button", class: "link-main", onClick: () => void app.useFound(c.id) },
                 h(Icon, { name: c.error ? 'warning' : 'link' }),
                 h("span", { class: "link-text" },
                     h("span", { class: "link-title" }, c.saved ? `${c.space} · saved` : c.space),
                     h("span", { class: "link-sub" },
+                        c.app,
+                        " \u00B7 ",
                         c.file,
                         " \u00B7 key ",
                         c.keyHint,

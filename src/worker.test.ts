@@ -12,8 +12,6 @@ const realGit = git.run
 const realPicker = { ...picker }
 const realCli = { ...cliLauncher }
 const realUpdates = { ...updateSource }
-const terminals: unknown[] = []
-cliLauncher.openTerminal = async (w) => void terminals.push(w)
 afterEach(() => {
   globalThis.fetch = realFetch
   cliLauncher.launchWithPrompt = realLaunch
@@ -21,8 +19,6 @@ afterEach(() => {
   Object.assign(picker, realPicker)
   Object.assign(cliLauncher, realCli)
   Object.assign(updateSource, realUpdates)
-  cliLauncher.openTerminal = async (w) => void terminals.push(w)
-  terminals.length = 0
 })
 
 const issue = {
@@ -577,7 +573,7 @@ test('members who share a name are told apart by their login', async () => {
   )
 })
 
-test('finds backlog-mcp-server entries on this machine and signs in with a chosen one', async () => {
+test('reads other apps\' MCP configs only when asked, and signs in with the key the person picks', async () => {
   const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
@@ -591,10 +587,14 @@ test('finds backlog-mcp-server entries on this machine and signs in with a chose
     await writeFile(join(home, '.claude.json'), JSON.stringify({ mcpServers: { backlog: server('nope.backlog.com', 'bad1') } }))
     await writeFile(join(workspace, '.mcp.json'), JSON.stringify({ mcpServers: { backlog: server('https://acme.backlog.com/', 'k') } }))
     stubBacklog()
-    globalThis.fetch = ((original) => async (input: string | URL) =>
-      new URL(String(input)).host === 'nope.backlog.com'
+    const seenHosts = new Set<string>()
+    globalThis.fetch = ((original) => async (input: string | URL) => {
+      const host = new URL(String(input)).host
+      if (/\.backlog\.(com|jp)$/.test(host)) seenHosts.add(host)
+      return host === 'nope.backlog.com'
         ? new Response(JSON.stringify({ errors: [{ message: 'Authentication failure' }] }), { status: 401 })
-        : original(input))(globalThis.fetch) as typeof fetch
+        : original(input)
+    })(globalThis.fetch) as typeof fetch
     const host = mockHost({
       results: {
         'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'repo', terminals: [] },
@@ -605,20 +605,35 @@ test('finds backlog-mcp-server entries on this machine and signs in with a chose
       }
     })
     const worker = await mountWorker(main, { host })
-    // With no account, the first entry that works is imported on its own.
-    assert.equal((await worker.request('auth.status')).session?.accountId, ACME)
+    // With no account, nothing is imported on its own: no key is tried, the Connect screen shows.
+    const before = await worker.request('auth.status')
+    assert.equal(before.session, null)
+    assert.deepEqual(before.accounts, [])
+    assert.equal(before.error, undefined)
+    assert.equal(seenHosts.size, 0, 'no key from another app was tried')
+    // Import from another app: each key with its app, file and space; none is used yet.
     const found = await worker.request('credentials.found')
     assert.deepEqual(
-      found.map(({ space, file, keyHint, saved: isSaved, error }) => ({ space, file, keyHint, saved: isSaved, error })),
+      found.map(({ space, app, file, keyHint, saved: isSaved, error }) => ({ space, app, file, keyHint, saved: isSaved, error })),
       [
-        { space: 'nope.backlog.com', file: join('~', '.claude.json'), keyHint: '…bad1', saved: false, error: 'Backlog 401: Authentication failure' },
-        { space: 'acme.backlog.com', file: join('~', 'repo', '.mcp.json'), keyHint: '…k', saved: true, error: undefined }
+        { space: 'nope.backlog.com', app: 'Claude Code', file: join('~', '.claude.json'), keyHint: '…bad1', saved: false, error: undefined },
+        { space: 'acme.backlog.com', app: 'This workspace', file: join('~', 'repo', '.mcp.json'), keyHint: '…k', saved: false, error: undefined }
       ]
     )
+    assert.equal(seenHosts.size, 0, 'listing tries no key')
     assert.ok(!JSON.stringify(found).includes('"bad1"'), 'keys stay in the worker')
+    // The person picks one.
     await assert.rejects(worker.request('credentials.use', { id: found[0]!.id }), /Authentication failure/)
     const state = await worker.request('credentials.use', { id: found[1]!.id })
     assert.equal(state.session?.accountId, ACME)
+    const again = await worker.request('credentials.found')
+    assert.deepEqual(
+      again.map(({ space, saved: isSaved, error }) => ({ space, saved: isSaved, error })),
+      [
+        { space: 'nope.backlog.com', saved: false, error: 'Backlog 401: Authentication failure' },
+        { space: 'acme.backlog.com', saved: true, error: undefined }
+      ]
+    )
   } finally {
     for (const [name, value] of Object.entries(env)) value === undefined ? delete process.env[name] : (process.env[name] = value)
     await rm(home, { recursive: true, force: true })
@@ -674,6 +689,7 @@ test('links an existing worktree to an issue; pressing it shows its terminal, or
   host.respond('workspace.open', { opened: true })
   host.respond('terminal.focus', { focused: true })
   host.respond('terminal.list', { terminals: [], truncated: false })
+  host.respond('terminal.create', { terminalId: 't5' })
   const worker = await mountWorker(main, { host })
   await worker.request('auth.status')
   const runs = await worker.request('runs.link', { key: 'APP-1', workspaceId: 'w1' })
@@ -682,15 +698,16 @@ test('links an existing worktree to an issue; pressing it shows its terminal, or
     [{ workspaceId: 'w1', label: 'Repo / main', agent: '', linked: true }]
   )
   await assert.rejects(worker.request('runs.link', { key: 'APP-1', workspaceId: 'gone' }), /gone/)
-  // No terminal in it: one opens there, through the CLI.
+  // No terminal in it: one opens there, through the host API (terminal:send), and is focused.
   await worker.request('runs.focus', { workspaceId: 'w1' })
   assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'w1' })
-  assert.deepEqual(terminals, [{ id: 'w1', path: '/r' }])
+  assert.deepEqual(host.callsOf('terminal.create'), [{ workspaceId: 'w1' }])
+  assert.deepEqual(host.callsOf('terminal.focus').at(-1), { terminalId: 't5' })
   // A terminal already there is focused instead.
   host.respond('terminal.list', { terminals: [{ id: 't9' }], truncated: false })
   await worker.request('runs.focus', { workspaceId: 'w1' })
   assert.deepEqual(host.callsOf('terminal.focus').at(-1), { terminalId: 't9' })
-  assert.equal(terminals.length, 1)
+  assert.equal(host.callsOf('terminal.create').length, 1)
   assert.deepEqual(await worker.request('runs.unlink', { key: 'APP-1', workspaceId: 'w1' }), [])
   assert.deepEqual(
     (await worker.request('audit.list')).map((e) => e.action).slice(0, 3),
