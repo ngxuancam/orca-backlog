@@ -24,10 +24,15 @@ export type AuthState = {
   error?: string
 }
 
-/** A backlog-mcp-server entry found in a config on this machine. The key stays in the worker. */
+/**
+ * A backlog-mcp-server entry found in another app's config on this machine, listed only after the
+ * person presses Import from another app. The key stays in the worker.
+ */
 export type FoundCredential = {
   id: string
   space: string
+  /** The app the config belongs to, e.g. `Cursor`. */
+  app: string
   /** The config file, `~` for the home folder. */
   file: string
   /** The key's last characters, to tell entries apart. */
@@ -347,15 +352,18 @@ export type LaunchOptions = {
 declare module 'orca' {
   interface PluginRequests {
     /**
-     * Signs in with the account of the focused Orca project. With no saved account it imports one
-     * from the environment or an MCP config.
+     * Signs in with the account of the focused Orca project. It never reads other apps' configs:
+     * with no saved account the panel shows the Connect screen.
      */
     'auth.status': { output: AuthState }
     /** Adds an account and switches to it. */
     'auth.login': { input: { space: string; apiKey: string }; output: AuthState }
-    /** Credentials found in MCP configs on this machine and in the focused workspace. */
+    /**
+     * Reads other apps' MCP configs (and the focused workspace's) for backlog-mcp-server keys. The
+     * panel calls it only when the person presses Import from another app.
+     */
     'credentials.found': { output: FoundCredential[] }
-    /** Signs in with a found credential, saves it as an account and switches to it. */
+    /** Signs in with the found credential the person picked, saves it as an account and switches to it. */
     'credentials.use': { input: { id: string }; output: AuthState }
     /** Switches account and remembers it for the focused Orca project. */
     'account.use': { input: { id: string }; output: AuthState }

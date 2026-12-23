@@ -121,7 +121,8 @@ export type State = {
   accounts: Account[]
   orcaProject: Option | null
   form: { space: string; apiKey: string }
-  found: FoundCredential[] | null
+  /** Keys in other apps' MCP configs: null until the person presses Import from another app. */
+  found: FoundCredential[] | 'loading' | null
 
   screen: Screen
   meta: Meta | null
@@ -553,7 +554,6 @@ export class App {
   applyAuth(next: AuthState): void {
     const before = this.state.session?.accountId
     this.set({ session: next.session, accounts: next.accounts, orcaProject: next.orcaProject, authError: next.error ?? null })
-    if (!next.session) void this.loadFound()
     if (!next.session || next.session.accountId === before) return
     if (before) {
       // Project, status and user ids belong to the old space.
@@ -588,8 +588,9 @@ export class App {
     }
   }
 
+  /** Reads other apps' MCP configs for Backlog keys: only on Import from another app, never on its own. */
   async loadFound(): Promise<void> {
-    this.set({ found: null })
+    this.set({ found: 'loading' })
     try {
       this.set({ found: await this.host.request('credentials.found') })
     } catch (error) {
@@ -597,10 +598,21 @@ export class App {
     }
   }
 
+  closeFound = () => this.set({ found: null })
+
+  /** Signs in with the key the person picked from the list. */
   async useFound(id: string): Promise<void> {
-    const ok = await this.runAuth(() => this.host.request('credentials.use', { id }))
-    void this.loadFound()
-    if (ok && this.state.screen === 'settings') void this.loadSettings()
+    try {
+      this.applyAuth(await this.host.request('credentials.use', { id }))
+      this.set({ found: null })
+      if (this.state.screen === 'settings') void this.loadSettings()
+    } catch (error) {
+      const text = message(error)
+      this.set((s) => ({
+        authError: text,
+        found: Array.isArray(s.found) ? s.found.map((c) => (c.id === id ? { ...c, error: text } : c)) : s.found
+      }))
+    }
   }
 
   useAccount = (id: string) => this.runAuth(() => this.host.request('account.use', { id }))
@@ -1288,7 +1300,6 @@ export class App {
     void this.loadConnection()
     void this.loadNotify()
     void this.loadAudit()
-    void this.loadFound()
     try {
       this.set({ settings: await this.host.request('settings.get') })
     } catch (error) {

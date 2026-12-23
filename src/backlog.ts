@@ -85,21 +85,28 @@ export async function api<T>(creds: Credentials, path: string, query?: Query): P
 
 // --- Credentials already on this machine -------------------------------------------------------
 
+/** An MCP client config that commonly holds backlog-mcp-server's environment, and whose it is. */
+export type CredentialFile = { path: string; app: string }
+
 /** MCP client configs that commonly hold backlog-mcp-server's environment, user-wide first. */
-export function credentialFiles(workspacePath?: string): string[] {
+export function credentialFiles(workspacePath?: string): CredentialFile[] {
   const home = homedir()
   const appData = appDataDir()
   return [
-    join(home, '.claude.json'),
-    join(home, '.cursor', 'mcp.json'),
-    join(home, '.codeium', 'windsurf', 'mcp_config.json'),
-    join(home, '.gemini', 'settings.json'),
-    join(home, '.codex', 'config.toml'),
-    join(appData, 'Claude', 'claude_desktop_config.json'),
-    join(appData, 'Code', 'User', 'mcp.json'),
-    join(appData, 'Code - Insiders', 'User', 'mcp.json'),
+    { path: join(home, '.claude.json'), app: 'Claude Code' },
+    { path: join(home, '.cursor', 'mcp.json'), app: 'Cursor' },
+    { path: join(home, '.codeium', 'windsurf', 'mcp_config.json'), app: 'Windsurf' },
+    { path: join(home, '.gemini', 'settings.json'), app: 'Gemini CLI' },
+    { path: join(home, '.codex', 'config.toml'), app: 'Codex' },
+    { path: join(appData, 'Claude', 'claude_desktop_config.json'), app: 'Claude Desktop' },
+    { path: join(appData, 'Code', 'User', 'mcp.json'), app: 'VS Code' },
+    { path: join(appData, 'Code - Insiders', 'User', 'mcp.json'), app: 'VS Code Insiders' },
     ...(workspacePath
-      ? [join(workspacePath, '.mcp.json'), join(workspacePath, '.vscode', 'mcp.json'), join(workspacePath, '.cursor', 'mcp.json')]
+      ? [
+          { path: join(workspacePath, '.mcp.json'), app: 'This workspace' },
+          { path: join(workspacePath, '.vscode', 'mcp.json'), app: 'This workspace (VS Code)' },
+          { path: join(workspacePath, '.cursor', 'mcp.json'), app: 'This workspace (Cursor)' }
+        ]
       : [])
   ]
 }
@@ -123,14 +130,15 @@ export function credentialPairs(text: string): Credentials[] {
 /**
  * Credentials from backlog-mcp-server entries in MCP client configs, without duplicates. Not from
  * the environment: Orca withholds tokens from plugin workers (docs/reference/plugin-authoring.md).
+ * Reads other apps' files, so it runs only when the person asks to import from another app.
  */
-export async function discoverCredentials(workspacePath?: string): Promise<{ creds: Credentials; file: string }[]> {
-  const found = new Map<string, { creds: Credentials; file: string }>()
-  for (const file of credentialFiles(workspacePath)) {
-    const text = await readFile(file, 'utf8').catch(() => null)
+export async function discoverCredentials(workspacePath?: string): Promise<{ creds: Credentials; file: string; app: string }[]> {
+  const found = new Map<string, { creds: Credentials; file: string; app: string }>()
+  for (const { path, app } of credentialFiles(workspacePath)) {
+    const text = await readFile(path, 'utf8').catch(() => null)
     for (const creds of text ? credentialPairs(text) : []) {
       const key = `${creds.space} ${creds.apiKey}`
-      if (!found.has(key)) found.set(key, { creds, file })
+      if (!found.has(key)) found.set(key, { creds, file: path, app })
     }
   }
   return [...found.values()]

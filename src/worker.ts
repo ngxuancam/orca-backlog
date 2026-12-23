@@ -251,7 +251,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** Credentials found on this machine, by an id the panel can name them with; keys stay here. */
-  const foundCreds = new Map<string, { creds: Credentials; file: string; error?: string }>()
+  const foundCreds = new Map<string, { creds: Credentials; file: string; app: string; error?: string }>()
   const credentialId = (c: Credentials) => createHash('sha256').update(`${c.space}
 ${c.apiKey}`).digest('hex').slice(0, 12)
 
@@ -269,7 +269,7 @@ ${c.apiKey}`).digest('hex').slice(0, 12)
 
   async function tryFound(id: string): Promise<Account> {
     const f = foundCreds.get(id)
-    if (!f) throw new Error('That credential is gone from its config; scan again')
+    if (!f) throw new Error('That key is no longer in its config: press Import from another app again')
     try {
       const account = await addAccount(f.creds)
       delete f.error
@@ -280,28 +280,19 @@ ${c.apiKey}`).digest('hex').slice(0, 12)
     }
   }
 
-  /** With no saved account: the 0.1 login, then a backlog-mcp-server entry in MCP configs. */
-  async function importFound(): Promise<string | undefined> {
+  /**
+   * With no saved account: the login this plugin itself saved in 0.1. Other apps' MCP configs are
+   * never read here; only `credentials.found`, when the person presses Import from another app.
+   */
+  async function importLegacy(): Promise<void> {
     const legacy = await accounts.legacy()
-    if (legacy) {
-      try {
-        await addAccount(legacy)
-        await accounts.clearLegacy()
-        return undefined
-      } catch {
-        // Fall back to what the configs hold.
-      }
+    if (!legacy) return
+    try {
+      await addAccount(legacy)
+      await accounts.clearLegacy()
+    } catch {
+      // A key that no longer works: the Connect screen asks for one.
     }
-    let error: string | undefined
-    for (const id of (await scanCredentials()).keys()) {
-      try {
-        await tryFound(id)
-        return undefined
-      } catch (e) {
-        error = (e as Error).message
-      }
-    }
-    return error
   }
 
   /** The Orca project of the focused workspace. */
@@ -317,7 +308,7 @@ ${c.apiKey}`).digest('hex').slice(0, 12)
   async function state(error?: string): Promise<AuthState> {
     let list = await accounts.list()
     if (!list.length) {
-      error = (await importFound()) ?? error
+      await importLegacy()
       list = await accounts.list()
     }
     const orcaProject = await focusedOrcaProject()
@@ -567,6 +558,7 @@ ${urls.join(' ')}`
     return [...(await scanCredentials())].map(([id, f]) => ({
       id,
       space: f.creds.space,
+      app: f.app,
       file: f.file.startsWith(home) ? `~${f.file.slice(home.length)}` : f.file,
       keyHint: `…${f.creds.apiKey.slice(-4)}`,
       saved: saved.has(id),
@@ -580,10 +572,10 @@ ${urls.join(' ')}`
       {
         action: 'Added account',
         api: 'GET /api/v2/users/myself, plugin secrets',
-        ...(found ? { target: found.creds.space, space: found.creds.space, details: `from ${found.file}` } : {})
+        ...(found ? { target: found.creds.space, space: found.creds.space, details: `imported from ${found.app} (${found.file})` } : {})
       },
       () => tryFound(id),
-      (a) => ({ details: `from ${found?.file ?? 'an MCP config'}; ${a.name}` })
+      (a) => ({ details: `imported from ${found ? `${found.app} (${found.file})` : 'an MCP config'}; ${a.name}` })
     )
     await accounts.use(account.id, (await focusedOrcaProject())?.value ?? null)
     return changed()
@@ -1316,8 +1308,9 @@ ${urls.join(' ')}`
       const { terminals } = await orca.host.call('terminal.list', { workspaceId })
       if (terminals[0]) await focusTerminal(terminals[0].id)
       else {
-        const where = await workspaceTarget(workspaceId)
-        await cliLauncher.openTerminal({ id: workspaceId, ...('path' in where && where.path ? { path: where.path } : {}) })
+        // Through the host API, under the terminal:send capability the consent screen shows.
+        const { terminalId } = await orca.host.call('terminal.create', { workspaceId })
+        await focusTerminal(terminalId)
       }
     } catch (e) {
       orca.log(`terminal for ${workspaceId}: ${(e as Error).message}`)

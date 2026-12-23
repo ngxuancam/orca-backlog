@@ -7,16 +7,36 @@ import { Icon } from './icons.js'
 import { TopBar } from './screens.js'
 import { Badge, Button, Callout, Checkbox, cx, Empty, Notice, IconButton, Input, openMenu, Section, Select, Spinner, useApp } from './ui.js'
 
+/**
+ * Keys from other apps' backlog-mcp-server configs. Nothing is read until the person presses
+ * Import from another app; then each key shows its app, file and space, and they pick one.
+ */
 function FoundCredentials() {
   const [s, app] = useApp()
   const list = s.found
+  if (list === null) {
+    return (
+      <div class="stack">
+        <Button icon="download" onClick={() => void app.loadFound()}>
+          Import from another app
+        </Button>
+        <span class="muted small">
+          Already use backlog-mcp-server? This looks for its key in Claude, Cursor, Windsurf, Gemini, Codex and VS Code configs, and in this workspace's
+          .mcp.json, and lets you pick one. Nothing is read until you press it.
+        </span>
+      </div>
+    )
+  }
   return (
     <div class="stack">
       <div class="row between">
-        <span class="label-strong">Found on this computer</span>
-        <IconButton icon="refresh" label="Scan again" disabled={!list} onClick={() => void app.loadFound()} />
+        <span class="label-strong">Pick a key to import</span>
+        <div class="row">
+          <IconButton icon="refresh" label="Look again" disabled={list === 'loading'} onClick={() => void app.loadFound()} />
+          <IconButton icon="close" label="Close" onClick={app.closeFound} />
+        </div>
       </div>
-      {!list ? (
+      {list === 'loading' ? (
         <Spinner label="Looking for backlog-mcp-server configs" />
       ) : list.length ? (
         <div class="link-list">
@@ -27,7 +47,7 @@ function FoundCredentials() {
                 <span class="link-text">
                   <span class="link-title">{c.saved ? `${c.space} · saved` : c.space}</span>
                   <span class="link-sub">
-                    {c.file} · key {c.keyHint}
+                    {c.app} · {c.file} · key {c.keyHint}
                     {c.error ? ` · ${c.error}` : ''}
                   </span>
                 </span>

@@ -78,6 +78,45 @@ test('starts where the person left off, then signs in', async () => {
   assert.deepEqual(fake.of('issues.list')[0], { ...issueFilterOf(app.state.filters), sort: 'updated', order: 'desc', offset: 0 })
 })
 
+test("signed out, other apps' configs are read only on Import from another app, then the picked key is used", async () => {
+  const signedOut = { session: null, accounts: [], orcaProject: null }
+  const found = [
+    { id: 'c1', space: 'nope.backlog.com', app: 'Claude Code', file: '~/.claude.json', keyHint: '…bad1', saved: false },
+    { id: 'c2', space: 'acme.backlog.com', app: 'Cursor', file: '~/.cursor/mcp.json', keyHint: '…9f2c', saved: false }
+  ]
+  const fake = fakeHost({
+    'auth.status': () => signedOut,
+    'credentials.found': () => found,
+    'credentials.use': (input: { id: string }) => {
+      if (input.id === 'c1') throw new Error('Backlog 401: Authentication failure')
+      return session
+    }
+  })
+  const app = new App(fake.host)
+  await app.start()
+  await settle()
+  assert.equal(app.state.session, null)
+  assert.equal(app.state.found, null)
+  assert.deepEqual(fake.of('credentials.found'), [], 'nothing is read on its own')
+  // Opening Settings reads nothing either.
+  app.openSettings()
+  await settle()
+  assert.deepEqual(fake.of('credentials.found'), [])
+  // The person presses Import from another app: each key with its app, file and space.
+  await app.loadFound()
+  assert.equal(fake.of('credentials.found').length, 1)
+  assert.deepEqual(app.state.found, found)
+  // A key that fails stays listed with why; the one picked next signs in and the list closes.
+  await app.useFound('c1')
+  assert.equal(app.state.session, null)
+  assert.equal(Array.isArray(app.state.found) && app.state.found[0]!.error, 'Backlog 401: Authentication failure')
+  await app.useFound('c2')
+  assert.deepEqual(fake.of('credentials.use'), [{ id: 'c1' }, { id: 'c2' }])
+  assert.equal(app.state.session?.space, 'acme.backlog.com')
+  assert.equal(app.state.found, null)
+  assert.equal(fake.of('credentials.found').length, 1)
+})
+
 test('a list pages on, sorts by Backlog keys and drops answers that came too late', async () => {
   let slow: ((v: unknown) => void) | null = null
   const fake = fakeHost({

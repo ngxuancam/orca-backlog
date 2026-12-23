@@ -187,7 +187,7 @@ export const requests = {
 export const signedOutRequests = {
   'auth.status': () => ({ session: null, accounts: [], orcaProject: null }),
   'credentials.found': () => [
-    { id: 'c1', space: 'acme.backlog.com', file: '~/.claude.json', keyHint: '…9f2c', saved: false },
-    { id: 'c2', space: 'old-team.backlog.jp', file: '~/acme-shop/.mcp.json', keyHint: '…71ab', saved: false, error: 'Backlog 401: Authentication failure' }
+    { id: 'c1', space: 'acme.backlog.com', app: 'Claude Code', file: '~/.claude.json', keyHint: '…9f2c', saved: false },
+    { id: 'c2', space: 'old-team.backlog.jp', app: 'This workspace', file: '~/acme-shop/.mcp.json', keyHint: '…71ab', saved: false, error: 'Backlog 401: Authentication failure' }
   ]
 }

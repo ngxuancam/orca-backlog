@@ -360,8 +360,6 @@ export class App {
     applyAuth(next) {
         const before = this.state.session?.accountId;
         this.set({ session: next.session, accounts: next.accounts, orcaProject: next.orcaProject, authError: next.error ?? null });
-        if (!next.session)
-            void this.loadFound();
         if (!next.session || next.session.accountId === before)
             return;
         if (before) {
@@ -397,8 +395,9 @@ export class App {
                 void this.loadSettings();
         }
     }
+    /** Reads other apps' MCP configs for Backlog keys: only on Import from another app, never on its own. */
     async loadFound() {
-        this.set({ found: null });
+        this.set({ found: 'loading' });
         try {
             this.set({ found: await this.host.request('credentials.found') });
         }
@@ -406,11 +405,22 @@ export class App {
             this.set({ found: [], authError: message(error) });
         }
     }
+    closeFound = () => this.set({ found: null });
+    /** Signs in with the key the person picked from the list. */
     async useFound(id) {
-        const ok = await this.runAuth(() => this.host.request('credentials.use', { id }));
-        void this.loadFound();
-        if (ok && this.state.screen === 'settings')
-            void this.loadSettings();
+        try {
+            this.applyAuth(await this.host.request('credentials.use', { id }));
+            this.set({ found: null });
+            if (this.state.screen === 'settings')
+                void this.loadSettings();
+        }
+        catch (error) {
+            const text = message(error);
+            this.set((s) => ({
+                authError: text,
+                found: Array.isArray(s.found) ? s.found.map((c) => (c.id === id ? { ...c, error: text } : c)) : s.found
+            }));
+        }
     }
     useAccount = (id) => this.runAuth(() => this.host.request('account.use', { id }));
     async removeAccount(id) {
@@ -1119,7 +1129,6 @@ export class App {
         void this.loadConnection();
         void this.loadNotify();
         void this.loadAudit();
-        void this.loadFound();
         try {
             this.set({ settings: await this.host.request('settings.get') });
         }
