@@ -93,10 +93,12 @@ test("signed out, other apps' configs are read only on Import from another app, 
     }
   })
   const app = new App(fake.host)
+  // Read fresh each time: an assertion would otherwise narrow app.state's fields for good.
+  const st = () => app.state
   await app.start()
   await settle()
-  assert.equal(app.state.session, null)
-  assert.equal(app.state.found, null)
+  assert.equal(st().session, null)
+  assert.equal(st().found, null)
   assert.deepEqual(fake.of('credentials.found'), [], 'nothing is read on its own')
   // Opening Settings reads nothing either.
   app.openSettings()
@@ -105,15 +107,17 @@ test("signed out, other apps' configs are read only on Import from another app, 
   // The person presses Import from another app: each key with its app, file and space.
   await app.loadFound()
   assert.equal(fake.of('credentials.found').length, 1)
-  assert.deepEqual(app.state.found, found)
+  assert.deepEqual(st().found, found)
   // A key that fails stays listed with why; the one picked next signs in and the list closes.
   await app.useFound('c1')
-  assert.equal(app.state.session, null)
-  assert.equal(Array.isArray(app.state.found) && app.state.found[0]!.error, 'Backlog 401: Authentication failure')
+  assert.equal(st().session, null)
+  const listed = st().found
+  assert.ok(Array.isArray(listed))
+  assert.equal(listed[0]!.error, 'Backlog 401: Authentication failure')
   await app.useFound('c2')
   assert.deepEqual(fake.of('credentials.use'), [{ id: 'c1' }, { id: 'c2' }])
-  assert.equal(app.state.session?.space, 'acme.backlog.com')
-  assert.equal(app.state.found, null)
+  assert.equal(st().session?.space, 'acme.backlog.com')
+  assert.equal(st().found, null)
   assert.equal(fake.of('credentials.found').length, 1)
 })
 
