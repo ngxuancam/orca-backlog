@@ -93,6 +93,8 @@ test("signed out, other apps' configs are read only on Import from another app, 
     }
   })
   const app = new App(fake.host)
+  // Read through a call: TypeScript keeps `app.state.x` as the null an earlier assert proved.
+  const state = () => app.state
   await app.start()
   await settle()
   assert.equal(app.state.session, null)
@@ -109,10 +111,11 @@ test("signed out, other apps' configs are read only on Import from another app, 
   // A key that fails stays listed with why; the one picked next signs in and the list closes.
   await app.useFound('c1')
   assert.equal(app.state.session, null)
-  assert.equal(Array.isArray(app.state.found) && app.state.found[0]!.error, 'Backlog 401: Authentication failure')
+  const { found: left } = state()
+  assert.equal(Array.isArray(left) && left[0]!.error, 'Backlog 401: Authentication failure')
   await app.useFound('c2')
   assert.deepEqual(fake.of('credentials.use'), [{ id: 'c1' }, { id: 'c2' }])
-  assert.equal(app.state.session?.space, 'acme.backlog.com')
+  assert.equal(state().session?.space, 'acme.backlog.com')
   assert.equal(app.state.found, null)
   assert.equal(fake.of('credentials.found').length, 1)
 })
