@@ -5,6 +5,7 @@ import { useEffect } from './vendor/hooks.js';
 import { AiView } from './ai.js';
 import { App } from './app.js';
 import { DetailView } from './detail.js';
+import { PullRequestView } from './pullRequest.js';
 import { HomeView, IssuesView } from './screens.js';
 import { LoginView, SettingsView } from './settings.js';
 import { AppContext, DialogLayer, MenuLayer, Spinner, uiDialogs, useApp } from './ui.js';
@@ -22,6 +23,8 @@ function Root() {
     const [s, app] = useApp();
     useEffect(() => {
         const off = orca.plugin.on('auth.changed', (state) => app.applyAuth(state));
+        const offUpdate = orca.plugin.on('update.changed', ({ newer }) => app.set({ update: newer }));
+        void app.loadUpdate();
         // Colours from Backlog follow the theme: redraw when Orca's changes.
         const isDark = () => document.documentElement.classList.contains('dark');
         app.set({ dark: isDark() });
@@ -30,6 +33,7 @@ function Root() {
         const offWs = orca.on('workspace.changed', () => void app.runAuth(() => app.host.request('auth.status')));
         return () => {
             off.dispose();
+            offUpdate.dispose();
             offWs.dispose();
             offTheme.dispose();
         };
@@ -40,6 +44,8 @@ function Root() {
     }
     if (!s.session)
         return h(LoginView, null);
+    if (s.openPr)
+        return h(PullRequestView, { key: s.openPr.key, pr: s.openPr });
     if (s.openKey)
         return h(DetailView, { issueKey: s.openKey });
     if (s.screen === 'settings')

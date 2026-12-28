@@ -7,7 +7,7 @@ Find the ticket, read it, and hand it to an agent without leaving your workspace
 
 <sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
 
-[![Version](https://img.shields.io/badge/version-v0.3.19-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.20-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -51,6 +51,10 @@ light and dark themes, and starts an agent on the ticket in one click.
   subtasking, attached and shared — the same fields as Backlog's Advanced Search.
 - Sortable columns and paging as you scroll. Filters share one row on a wide panel and wrap when
   it's narrow, and they're remembered.
+- **Update many issues at once**: turn on **Batch edit** here or in My Issues, tick them
+  (Shift+click for a range), press **Set values**, and set status, resolution, assignee, estimated
+  and actual hours, start and due dates together. Fields you leave alone keep each issue's own
+  value; issues that fail stay ticked, with the reason.
 - Teammates who share a display name show their login, so you pick the right one.
 
 ### 📄 Everything about an issue
@@ -88,6 +92,14 @@ light and dark themes, and starts an agent on the ticket in one click.
 - When your space has the Backlog AI Assistant, the 🤖 button opens a chat laid out like
   Backlog's: ask about your issues, follow up, or pick up an earlier chat from its history.
   **Summarize** on an issue asks it for you.
+- **It can make changes, once you approve them**: when it proposes one (adding or updating an
+  issue…), the chat shows exactly what it would send, with **Approve** and **Decline**. Nothing
+  changes in Backlog before that; deletions ask twice, and each decision is in the audit log.
+- **Saved prompts**: the same list as in Backlog's own chat; add, edit or delete them on the chat's
+  first screen. (Schedules are set in Backlog.)
+- **It needs its own sign-in**, besides the API key: press 🤖 → **Open browser** and sign in to your
+  space in **Orca's browser** (being signed in in Chrome or Edge does not count). The chat then opens
+  by itself; when that login runs out, the panel asks you to sign in again.
 
 ### 🤖 Hand it to an agent
 
@@ -173,11 +185,15 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
   by an administrator), the 🤖 button at the top opens a chat screen laid out like Backlog's own:
   ask anything ("find the issues about…", "summarise APP-12"), follow up in the same chat, start a
   **New chat**, or open the **Chat history** (searchable) to continue an earlier one. It warns when
-  the month's AI credit is nearly used. Spaces without the assistant don't show the button.
+  the month's AI credit is nearly used. In a space without the assistant, the button says so.
   Backlog has no API for it, so the plugin uses its web chat in a tab of Orca's browser signed in
-  to your space (sign in there once; the plugin never reads the session). It is unofficial: a
+  to your space (again when that login runs out; the plugin never reads the session). While signed
+  out, the 🤖 screen explains how, and opens the chat once you are in. It is unofficial: a
   Backlog release can break it, while the web chat keeps working. Changes the assistant proposes
-  (adding or updating issues) are approved on the web: **Open in Backlog**.
+  (adding or updating issues) wait for your **Approve** or **Decline** in the chat.
+- **Pull requests open in the panel**: press one for its description, branches, conflicts, linked
+  issue, changed files with their diffs, and comments, images included, and write a comment there.
+  Merging stays in Backlog (its API has no call for it).
 - **Images in a comment**: under the comment box, **Paste image** attaches the image on the
   clipboard (a screenshot; on Windows, files copied in Explorer too) and **Attach file…** opens the
   system's file dialog. Images are uploaded with the comment and shown in it (`![image][name]`, or
@@ -213,7 +229,8 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
 - It never writes into its own plugin folder, so Orca's integrity check of an installed copy
   always holds.
 - Every few hours it asks GitHub for this plugin's latest release (no token, no data about you)
-  and shows a status bar item only when a newer version is out; press it for the release notes.
+  and, only while a newer version is out, shows a status bar item and an **Update** button at the top of
+  every screen of the panel; press either for the release notes.
 - With notifications on, it reads each account's Backlog notifications every few minutes (one
   request per account), only while Orca runs.
 - The screenshots here come from mock data (a fictional "Acme Shop"): `node scripts/capture-store.mjs`

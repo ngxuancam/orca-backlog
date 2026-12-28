@@ -4,7 +4,7 @@
 import { Fragment, h } from './vendor/preact.js'
 import { useState } from './vendor/hooks.js'
 import type { IssueDetail, LinkedIssue, Option } from '../protocol.js'
-import { ago, changesOf, size, type App, type Place } from './app.js'
+import { ago, badDate, badHours, changesOf, size, type App, type Place } from './app.js'
 import { Icon, type IconName } from './icons.js'
 import { Markdown } from './markdown.js'
 import { linkMenu, PrRow, TopBar } from './screens.js'
@@ -33,9 +33,6 @@ import {
 } from './ui.js'
 
 const NO_SKILL = 'none'
-const DATE = /^\d{4}-\d{2}-\d{2}$/
-const badDate = (d: string) => Boolean(d) && !DATE.test(d)
-const badHours = (h: string) => Boolean(h.trim()) && !(Number(h) >= 0)
 
 /** A file the browser handed over (paste or drop), as base64 for the worker. */
 async function readFile(file: File): Promise<{ name: string; data: string }> {
@@ -167,7 +164,7 @@ function IssueCard({ issue }: { issue: IssueDetail }) {
       {editing ? (
         <EditText issue={issue} />
       ) : issue.description.trim() ? (
-        <Markdown text={issue.description} issueKey={issue.key} place="description" class="issue-description" />
+        <Markdown text={issue.description} source={issue.key} place="description" class="issue-description" />
       ) : (
         <Empty icon="file">No description.</Empty>
       )}
@@ -445,7 +442,7 @@ function Comments({ issue }: { issue: IssueDetail }) {
                   </span>
                   <MoreButton label="More for this comment" items={() => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }]} />
                 </div>
-                <Markdown text={c.content} issueKey={issue.key} place="comments" />
+                <Markdown text={c.content} source={issue.key} place="comments" />
               </div>
             </li>
           ))}

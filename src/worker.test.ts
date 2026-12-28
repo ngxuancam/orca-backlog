@@ -244,7 +244,7 @@ test('asks Backlog AI in a tab of the space, opening one when there is none', as
   const tabs = [{ browserPageId: 'other', url: 'https://example.com/', loaded: true }]
   const evals: { page: string; expression: string }[] = []
   const shown: string[] = []
-  let answer: unknown = JSON.stringify({ ok: true, threadId: 'th-1', text: 'APP-1 is about login.', tools: ['search-issues-tool'], approval: null })
+  let answer: unknown = JSON.stringify({ ok: true, threadId: 'th-1', text: 'APP-1 is about login.', tools: ['search-issues-tool'], approvals: [] })
   cliLauncher.browserTabs = async () => tabs
   cliLauncher.createBrowserTab = async (url) => (tabs.push({ browserPageId: 'p1', url, loaded: true }), 'p1')
   cliLauncher.evalInTab = async (page, expression) => (evals.push({ page, expression }), answer)
@@ -252,15 +252,15 @@ test('asks Backlog AI in a tab of the space, opening one when there is none', as
   const worker = await mountWorker(main, { host: saved() })
   await worker.request('auth.status')
   const first = await worker.request('ai.ask', { question: ' Which issues are about login? ' })
-  assert.deepEqual(first, { threadId: 'th-1', text: 'APP-1 is about login.', tools: ['search-issues-tool'], approval: null })
+  assert.deepEqual(first, { threadId: 'th-1', text: 'APP-1 is about login.', tools: ['search-issues-tool'], approvals: [] })
   // The tab is on the account's space; the question goes in the page script.
   assert.equal(tabs.at(-1)!.url, 'https://acme.backlog.com/dashboard')
   assert.equal(evals[0]!.page, 'p1')
-  assert.match(evals[0]!.expression, /"question":"Which issues are about login\?"/)
+  assert.match(evals[0]!.expression, /"content":"Which issues are about login\?"/)
   // A follow-up reuses that tab and the thread.
   await worker.request('ai.ask', { question: 'And the oldest?', threadId: 'th-1' })
   assert.equal(tabs.length, 2)
-  assert.match(evals[1]!.expression, /"threadId":"th-1"/)
+  assert.match(evals[1]!.expression, /"thread":\{"id":"th-1"\}/)
   // Signed out in Orca's browser: the tab comes forward and the panel is told why.
   answer = JSON.stringify({ ok: false, reason: 'login', status: 200 })
   await assert.rejects(worker.request('ai.ask', { question: 'Again' }), /Log in to acme\.backlog\.com in Orca's browser/)
@@ -271,29 +271,99 @@ test('asks Backlog AI in a tab of the space, opening one when there is none', as
   assert.deepEqual(worker.refusals, [])
 })
 
-test("Backlog AI's sign-in tab: shown at once; with no active workspace, in another one", async () => {
+test("Backlog AI's sign-in tab: shown at once; in the workspace in view, else another", async () => {
   stubBacklog()
-  const tabs: { browserPageId: string; url: string; loaded: boolean }[] = []
+  const tabs: { browserPageId: string; url: string; loaded: boolean; worktreeId?: string }[] = []
   const created: [string, boolean, string | undefined][] = []
+  const closed: string[] = []
+  let refuse = false
   cliLauncher.browserTabs = async () => tabs
   cliLauncher.createBrowserTab = async (url, focus = false, worktree) => {
     created.push([url, focus, worktree])
-    if (!worktree || worktree === 'active') throw new Error('No active worktree')
+    if (refuse) throw new Error('No active worktree')
     return 'p1'
   }
+  cliLauncher.closeBrowserTab = async (page) => void closed.push(page)
   cliLauncher.showBrowserTab = async () => undefined
   const host = saved()
   const worker = await mountWorker(main, { host })
   await worker.request('auth.status')
   assert.deepEqual(await worker.request('ai.open', { threadId: null }), { opened: true })
-  // Shown (focus) at once, in the focused workspace once "active" failed.
-  assert.deepEqual(created, [
-    ['https://acme.backlog.com/dashboard', true, undefined],
-    ['https://acme.backlog.com/dashboard', true, 'path:/r']
-  ])
-  // No workspace at all: the first failure goes back (the panel then opens the computer's browser).
-  host.respond('workspace.list', { workspaces: [], truncated: false })
+  // Shown (focus) at once, in the workspace in view.
+  assert.deepEqual(created, [['https://acme.backlog.com/dashboard', true, 'path:/r']])
+  // Its tab waits in another workspace, where showing it would change nothing in view: one here takes its place.
+  tabs.push({ browserPageId: 'p1', url: 'https://apps.nulab.com/signin', loaded: true, worktreeId: 'w9' })
+  await worker.request('ai.open', { threadId: null })
+  assert.equal(created.length, 2)
+  assert.deepEqual(closed, ['p1'])
+  // One in view is shown as it is.
+  tabs[0]!.worktreeId = 'w1'
+  await worker.request('ai.open', { threadId: null })
+  assert.equal(created.length, 2)
+  // No workspace takes it: the first failure goes back (the panel then opens the computer's browser).
+  tabs.length = 0
+  refuse = true
   await assert.rejects(worker.request('ai.open', { threadId: null }), /No active worktree/)
+})
+
+test('Backlog AI: only a change it proposed here can be decided, once; it is logged with what it sends', async () => {
+  stubBacklog()
+  cliLauncher.browserTabs = async () => [{ browserPageId: 'p1', url: 'https://acme.backlog.com/dashboard', loaded: true }]
+  const evals: string[] = []
+  const approval = { toolCallId: 'c1', runId: 'r1', tool: 'add-issue-tool', args: { summary: 'Fix login' } }
+  let answer: object = { ok: true, threadId: 't', text: 'Shall I?', tools: [], approvals: [approval], failed: null }
+  cliLauncher.evalInTab = async (_page, expression) => (evals.push(expression), JSON.stringify(answer))
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  await assert.rejects(worker.request('ai.decide', { toolCallId: 'c1', approved: true }), /not known here/)
+  assert.equal(evals.length, 0)
+  assert.deepEqual((await worker.request('ai.ask', { question: 'Add it' })).approvals, [approval])
+  answer = { ok: true, threadId: 't', text: 'I could not.', tools: [], approvals: [], failed: 'No permission' }
+  const done = await worker.request('ai.decide', { toolCallId: 'c1', approved: true })
+  assert.equal(done.failed, 'No permission')
+  assert.equal(done.text, 'I could not.')
+  assert.match(evals[1]!, /approve-tool-call/)
+  // Not twice.
+  await assert.rejects(worker.request('ai.decide', { toolCallId: 'c1', approved: true }), /not known here/)
+  assert.equal(evals.length, 2)
+  const log = (await worker.request('audit.list')).find((e) => e.action === 'Approved a Backlog AI change')!
+  assert.equal(log.ok, false)
+  assert.match(log.details ?? '', /Fix login/)
+})
+
+test('Backlog AI: signed out, one tab waits on the sign-in page; signing in there is noticed', async () => {
+  stubBacklog()
+  const signIn = 'https://apps.nulab.com/signin'
+  const tabs: { browserPageId: string; url: string; loaded: boolean }[] = []
+  const shown: string[] = []
+  const loaded: string[] = []
+  cliLauncher.browserTabs = async () => tabs
+  // The space sends a signed-out tab to Nulab's sign-in.
+  cliLauncher.createBrowserTab = async () => (tabs.push({ browserPageId: `p${tabs.length + 1}`, url: signIn, loaded: true }), `p${tabs.length}`)
+  cliLauncher.loadInTab = async (page) => void loaded.push(page)
+  cliLauncher.showBrowserTab = async (page) => void shown.push(page)
+  cliLauncher.evalInTab = async () => JSON.stringify({ state: tabs[0]!.url === signIn ? 'signedOut' : 'available' })
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  // Watching opens nothing.
+  assert.deepEqual(await worker.request('ai.status', { watch: true }), { state: 'signedOut' })
+  assert.equal(tabs.length, 0)
+  // Two checks at once, then more: still one tab.
+  await Promise.all([worker.request('ai.status', {}), worker.request('ai.status', { recheck: true })])
+  assert.deepEqual(await worker.request('ai.status', {}), { state: 'signedOut' })
+  assert.equal(tabs.length, 1)
+  // Check again loads the space in it; Open browser shows it as it is; watching leaves it alone.
+  loaded.length = 0
+  await worker.request('ai.status', { recheck: true })
+  assert.deepEqual(loaded, ['p1'])
+  await worker.request('ai.open', { threadId: null })
+  assert.deepEqual(shown, ['p1'])
+  await worker.request('ai.status', { watch: true })
+  assert.deepEqual([tabs.length, loaded.length], [1, 1])
+  // Signed in: the tab is on the space again.
+  tabs[0]!.url = 'https://acme.backlog.com/dashboard'
+  assert.deepEqual(await worker.request('ai.status', { watch: true }), { state: 'available' })
+  assert.deepEqual(worker.refusals, [])
 })
 
 test('Backlog AI: a status that cannot be read says why, instead of hiding the button quietly', async () => {
@@ -360,7 +430,7 @@ test('the web panel hands over pasted bytes and reads images to show inline', as
   await assert.rejects(worker.request('files.put', { name: 'empty.png', data: '' }), /empty/)
   assert.deepEqual(await worker.request('files.drop', { ids: [put.id] }), { dropped: 1 })
   // shot.png is attachment 5 of APP-1 in the stub.
-  assert.deepEqual(await worker.request('attachment.data', { key: 'APP-1', attachmentId: 5 }), { mime: 'image/png', data: Buffer.from([137, 80, 78, 71]).toString('base64') })
+  assert.deepEqual(await worker.request('attachment.data', { key: 'APP-1', attachmentId: 5 }), { mime: 'image/png', data: Buffer.from([137, 80, 78, 71]).toString('base64'), next: null })
   await assert.rejects(worker.request('attachment.data', { key: 'APP-1', attachmentId: 99 }), /has no attachment 99/)
   assert.deepEqual(worker.refusals, [])
 })
@@ -394,6 +464,82 @@ test('assigns a pull request it listed, and serves user icons once each', async 
   assert.deepEqual(worker.refusals, [])
 })
 
+test('a pull request it listed: its details, changed files by page, and a comment on it', async () => {
+  const at = '/api/v2/projects/10/git/repositories/5/pullRequests'
+  const pr = { id: 1, number: 7, summary: 'Fix login', description: 'Why', branch: 'fix', base: 'main', status: { id: 1, name: 'Open' }, createdUser: { id: 8, name: 'Boss' }, issue: { id: 1, issueKey: 'APP-1' }, created: issue.created, updated: issue.updated }
+  const seen = stubBacklog({
+    '/api/v2/projects/10/git/repositories': [{ id: 5, name: 'app' }],
+    [at]: [pr],
+    [`${at}/7`]: pr,
+    // Newest first, as asked; one is only a change of status.
+    [`${at}/7/comments`]: [
+      { id: 3, content: 'Second', createdUser: { id: 7, name: 'Me' }, created: issue.updated },
+      { id: 2, content: null, createdUser: { id: 7, name: 'Me' }, created: issue.updated },
+      { id: 1, content: 'First', createdUser: { id: 8, name: 'Boss' }, created: issue.created }
+    ],
+    [`${at}/7/diff`]: { files: [{ path: 'a.ts', changeType: 'modified', diffType: 'text', patch: '@@\n+x' }, { path: 'b.png', changeType: 'added', diffType: 'binary' }, { path: 'big', changeType: 'added', diffType: 'text', patch: 'x'.repeat(400_001) }], hasMore: true }
+  })
+  writes.length = 0
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  await assert.rejects(worker.request('pullRequest.get', { key: '5-7' }), /not known yet/)
+  await worker.request('issue.get', { key: 'APP-1' })
+  const detail = await worker.request('pullRequest.get', { key: '5-7' })
+  assert.deepEqual([detail.description, detail.author, detail.comments.map((c) => c.content), detail.moreComments], ['Why', 'Boss', ['First', 'Second'], false])
+  const page = await worker.request('pullRequest.files', { key: '5-7', offset: 20 })
+  assert.deepEqual(page.files.map((f) => [f.path, f.patch, f.tooLarge]), [['a.ts', '@@\n+x', false], ['b.png', null, false], ['big', null, true]])
+  assert.equal(seen.find((u) => u.pathname.endsWith('/diff'))!.searchParams.get('offset'), '20')
+  await worker.request('pullRequest.comment', { key: '5-7', content: 'Done' })
+  assert.deepEqual(writes, [{ method: 'POST', path: `${at}/7/comments`, form: 'content=Done' }])
+  assert.equal((await worker.request('audit.list'))[0]!.action, 'Commented on pull request')
+  assert.deepEqual(worker.refusals, [])
+})
+
+test("images in a pull request's comments load like an issue's, from the pull request's own files", async () => {
+  const at = '/api/v2/projects/10/git/repositories/5/pullRequests'
+  const pr = { id: 1, number: 7, summary: 'Fix login', description: '![image][shot.png]', branch: 'fix', base: 'main', status: { id: 1, name: 'Open' }, createdUser: { id: 8, name: 'Boss' }, issue: { id: 1, issueKey: 'APP-1' }, created: issue.created, updated: issue.updated, attachments: [{ id: 61, name: 'shot.png', size: 4 }, { id: 62, name: 'notes.txt', size: 4 }, { id: 63, name: 'large.png', size: 1_000_001 }] }
+  const large = new Uint8Array(1_000_001).map((_, i) => i % 251)
+  let downloads = 0
+  stubBacklog({
+    '/api/v2/projects/10/git/repositories': [{ id: 5, name: 'app' }],
+    [at]: [pr],
+    [`${at}/7`]: pr,
+    [`${at}/7/comments`]: [{ id: 1, content: 'See ![image][shot.png] and ![image][gone.png]', createdUser: { id: 8, name: 'Boss' }, created: issue.created }]
+  })
+  const stubbed = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+    new URL(String(input)).pathname === `${at}/7/attachments/61` || new URL(String(input)).pathname === '/api/v2/issues/APP-1/attachments/5' ? new Response(new Uint8Array([137, 80, 78, 71])) : new URL(String(input)).pathname === `${at}/7/attachments/63` ? (++downloads, new Response(large)) : stubbed(input, init)) as typeof fetch
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const folder = await mkdtemp((await import('node:path')).join((await import('node:os')).tmpdir(), 'orca-backlog-'))
+  const host = saved()
+  host.respond('workspace.list', { workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'Repo', projectId: 'p1', path: folder, branch: 'main', hostId: 'local' }], truncated: false })
+  host.respond('editor.open', { opened: true })
+  const worker = await mountWorker(main, { host })
+  await worker.request('auth.status')
+  await assert.rejects(worker.request('attachment.data', { key: '5-7', attachmentId: 61 }), /not known yet/)
+  await worker.request('issue.get', { key: 'APP-1' })
+  const detail = await worker.request('pullRequest.get', { key: '5-7' })
+  assert.equal(detail.description, '![image](attachment:61)')
+  assert.equal(detail.comments[0]!.content, 'See ![image](attachment:61) and ![image][gone.png]')
+  assert.deepEqual(await worker.request('attachment.data', { key: '5-7', attachmentId: 61 }), { mime: 'image/png', data: Buffer.from([137, 80, 78, 71]).toString('base64'), next: null })
+  await assert.rejects(worker.request('attachment.data', { key: '5-7', attachmentId: 62 }), /not an image/)
+  await assert.rejects(worker.request('attachment.data', { key: '5-7', attachmentId: 5 }), /app #7 has no attachment 5/)
+  // Over Orca's 1 MiB for one answer: in parts that join to the same bytes, downloaded once.
+  const first = await worker.request('attachment.data', { key: '5-7', attachmentId: 63 })
+  const second = await worker.request('attachment.data', { key: '5-7', attachmentId: 63, offset: first.next! })
+  assert.ok(first.data.length < 1 << 20)
+  assert.equal(second.next, null)
+  assert.ok(Buffer.from(first.data + second.data, 'base64').equals(Buffer.from(large)))
+  assert.equal(downloads, 1)
+  // Opened big in Orca, each from its own folder: the two may share a name.
+  const opened = [await worker.request('attachment.open', { key: '5-7', attachmentId: 61 }), await worker.request('attachment.open', { key: 'APP-1', attachmentId: 5 })]
+  assert.deepEqual(opened.map((o) => [o.mode, o.path.split(/[\\/]/).slice(-2).join('/')]), [['preview', 'app #7/shot.png'], ['preview', 'APP-1/shot.png']])
+  assert.equal((await readFile(opened[0]!.path)).length, 4)
+  assert.equal((await worker.request('audit.list'))[1]!.api, `GET ${at}/7/attachments/61 → file`)
+  assert.deepEqual(worker.refusals, [])
+  await rm(folder, { recursive: true, force: true })
+})
+
 test('the update item shows only when GitHub has a newer release; pressing it opens the notes', async () => {
   stubBacklog()
   const version = JSON.parse((await import('node:fs')).readFileSync('orca-plugin.json', 'utf8')).version as string
@@ -406,7 +552,12 @@ test('the update item shows only when GitHub has a newer release; pressing it op
   const worker = await mountWorker(main, { host })
   // Hidden from the start.
   assert.deepEqual(host.callsOf('statusBar.update')[0], { id: 'update', visible: false })
+  assert.deepEqual(await worker.request('update.get'), { newer: null })
   const found = await worker.request('update.check')
+  // The panel's Update button: what was found, and its notes.
+  assert.deepEqual(await worker.request('update.get'), { newer: latest })
+  await worker.request('update.open')
+  assert.deepEqual(opened.splice(0), [latest!.url])
   assert.deepEqual(found, { installed: version, newer: latest })
   assert.deepEqual(host.callsOf('statusBar.update').at(-1), {
     id: 'update',
@@ -797,4 +948,27 @@ test('notification settings: on by default every 5 minutes; changes are kept, bo
   host.respond('notifications.show', { delivered: false })
   assert.deepEqual(await worker.request('notify.test'), { delivered: false })
   assert.deepEqual(worker.refusals, [])
+})
+
+test('a batch sends only the values an issue lacks, and only in the account it was started in', async () => {
+  stubBacklog()
+  writes.length = 0
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  const set = (values: object, accountId = ACME) => worker.request('issue.setValues', { accountId, key: 'APP-1', values })
+  // The issue is already In Progress and has no hours.
+  const same = await set({ statusId: '2', dueDate: '2026-12-01', estimatedHours: '' })
+  assert.equal(same.changed, false)
+  assert.equal(same.row.key, 'APP-1')
+  assert.deepEqual(writes, [], 'Backlog refuses an update that changes nothing')
+
+  assert.equal((await set({ statusId: '2', resolutionId: '0', assigneeId: '', startDate: '2026-11-30', actualHours: '1.5' })).changed, true)
+  assert.deepEqual(writes, [{ method: 'PATCH', path: '/api/v2/issues/APP-1', form: 'resolutionId=0&assigneeId=&startDate=2026-11-30&actualHours=1.5' }])
+  const [entry] = await worker.request('audit.list')
+  assert.equal(entry!.details, 'resolution → 0; assignee → (none); start date → 2026-11-30; actual hours → 1.5')
+
+  await assert.rejects(set({ statusId: '4' }, OTHER), /account changed/)
+  await assert.rejects(set({ dueDate: '1/12/2026' }), /yyyy-MM-dd/)
+  assert.equal(writes.length, 1)
+  assert.deepEqual(main.differing({ estimatedHours: '3' } as never, { estimatedHours: '3.0' }), {})
 })

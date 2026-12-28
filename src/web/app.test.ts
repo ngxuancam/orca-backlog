@@ -191,7 +191,7 @@ test('saving sends only what changed, with the comment and files; the header par
 test('Backlog AI: a question joins the chat; a failure puts it back in the box', async () => {
   let fail = false
   const fake = fakeHost({
-    'ai.ask': (input) => (fail ? Promise.reject(new Error('Log in first')) : { threadId: 't1', text: `Re: ${input.question}`, tools: [], approval: null }),
+    'ai.ask': (input) => (fail ? Promise.reject(new Error('Log in first')) : { threadId: 't1', text: `Re: ${input.question}`, tools: [], approvals: [] }),
     'ai.history': () => ({ threads: [{ id: 't1', title: 'Login bugs', updated: 1 }], usage: null })
   })
   const app = new App(fake.host)
@@ -215,7 +215,7 @@ test('Backlog AI: a question joins the chat; a failure puts it back in the box',
 
 test('an inline image is fetched once, and again after a failure', async () => {
   let n = 0
-  const fake = fakeHost({ 'attachment.data': () => (++n === 1 ? Promise.reject(new Error('timeout')) : { mime: 'image/png', data: 'AAAA' }) })
+  const fake = fakeHost({ 'attachment.data': () => (++n === 1 ? Promise.reject(new Error('timeout')) : { mime: 'image/png', data: 'AAAA', next: null }) })
   const app = new App(fake.host)
   await assert.rejects(app.imageUrl('APP-1', 5), /timeout/)
   await settle()
@@ -325,6 +325,93 @@ test('Backlog AI: signed out of Orca’s browser, the robot opens the step to si
   assert.equal(fake.of('ai.history').length, 1)
 })
 
+test('the Update button: there while a newer release is out; the computer’s browser when Orca’s cannot open it', async () => {
+  const newer = { version: '9.9.9', url: 'https://github.com/ngxuancam/orca-backlog/releases/tag/v9.9.9' }
+  const fake = fakeHost({
+    'update.get': () => ({ newer }),
+    'update.open': () => {
+      throw new Error('No active worktree')
+    }
+  })
+  const opened: string[] = []
+  fake.host.openExternal = async (url) => (opened.push(url), { opened: true })
+  const app = new App(fake.host)
+  assert.equal(app.state.update, null)
+  await app.loadUpdate()
+  assert.deepEqual(app.state.update, newer)
+  await app.openUpdate()
+  assert.deepEqual(opened, [newer.url])
+})
+
+test('Backlog AI: a decision joins its turn; a deletion asks first; an unclear outcome cannot be sent again', async () => {
+  const change = (tool: string) => ({ toolCallId: 'c1', runId: 'r1', tool, args: {} })
+  let reply: () => unknown = () => ({ threadId: null, text: 'Added APP-9.', tools: ['add-issue-tool'], approvals: [], failed: null })
+  const fake = fakeHost({ 'ai.decide': () => reply() })
+  const ask = answering([false, true])
+  const app = new App(fake.host, ask.dialogs)
+  const turnWith = (tool: string) => app.set({ aiChat: { threadId: 't', title: null, turns: [{ question: 'q', answer: { threadId: 't', text: 'Shall I?', tools: [], approvals: [change(tool)] } }] } })
+  turnWith('add-issue-tool')
+  await app.decideAi(change('add-issue-tool'), true)
+  const turn = app.state.aiChat.turns[0]!
+  assert.equal(turn.answer.text, 'Shall I?\n\nAdded APP-9.')
+  assert.deepEqual([turn.answer.approvals, turn.decided], [[], [{ tool: 'add-issue-tool', approved: true, failed: null }]])
+  // No to the second question sends nothing.
+  turnWith('delete-document-tool')
+  await app.decideAi(change('delete-document-tool'), true)
+  assert.equal(fake.of('ai.decide').length, 1)
+  reply = () => {
+    throw new Error('No answer came back')
+  }
+  await app.decideAi(change('delete-document-tool'), true)
+  assert.equal(app.state.aiChat.turns[0]!.answer.approvals[0]!.runId, null)
+  assert.equal(app.state.aiDeciding, null)
+})
+
+test('a pull request opens over its issue; files page in; back returns to the issue', async () => {
+  const pr = { key: '5-1', number: 1, summary: 'Fix', repo: 'web', branch: 'b', base: 'main', status: 'Open', statusId: 1, author: null, updated: 0, url: '', projectId: 10, issueKey: 'APP-1' }
+  const fake = fakeHost({
+    'pullRequest.get': () => ({ ...pr, description: '', created: 0, comments: [], moreComments: false }),
+    'pullRequest.files': ({ offset }) => ({ files: [{ path: `f${offset}`, changeType: 'modified', patch: '', tooLarge: false }], hasMore: offset === 0 }),
+    'pullRequest.comment': () => {
+      throw new Error('offline')
+    }
+  })
+  const app = new App(fake.host)
+  app.set({ openKey: 'APP-1' })
+  app.openPullRequest(pr)
+  await settle()
+  assert.equal(app.state.prDetail.detail?.key, '5-1')
+  await app.loadPrFiles()
+  assert.deepEqual([app.state.prFiles.files.map((f) => f.path), app.state.prFiles.hasMore], [['f0', 'f1'], false])
+  // A comment that fails keeps its text.
+  app.set({ prDraft: 'Hello' })
+  await app.commentOnPr()
+  assert.deepEqual([app.state.prDraft, app.state.prSending, app.state.notice?.tone], ['Hello', false, 'danger'])
+  app.openIssueOfPr('APP-1')
+  assert.deepEqual([app.state.openPr, app.state.openKey], [null, 'APP-1'])
+})
+
+test('Backlog AI: signing in on the web opens the chat by itself, with its history', async () => {
+  let ai = { state: 'signedOut' }
+  const fake = fakeHost({ 'auth.status': () => session, 'ai.status': () => ai, 'ai.history': () => ({ threads: [], usage: null }) })
+  const app = new App(fake.host)
+  await app.start()
+  await settle()
+  app.openAi()
+  await app.watchAi()
+  assert.equal(app.state.aiStatus, 'signedOut')
+  assert.deepEqual(fake.of('ai.status').at(-1), { watch: true })
+  ai = { state: 'available' }
+  await app.watchAi()
+  await settle()
+  assert.equal(app.state.aiStatus, 'available')
+  assert.equal(fake.of('ai.history').length, 1)
+  // Nothing left to wait for.
+  const asked = fake.of('ai.status').length
+  await app.watchAi()
+  assert.equal(fake.of('ai.status').length, asked)
+})
+
 test('Backlog AI: when Orca’s browser cannot open the space, the computer’s browser does, with no error', async () => {
   const opened: string[] = []
   const fake = fakeHost({
@@ -382,4 +469,106 @@ test('notifications: Check now says how many it showed; a test the OS keeps back
   await app.testNotify()
   // Read again: the assertion above narrowed the field to null.
   assert.equal((app.state as { notifyNote: { tone: string } | null }).notifyNote?.tone, 'warning')
+})
+
+const batchMeta = (statuses: string[], users: string[]) => ({
+  statuses: statuses.map((value) => ({ value, label: `S${value}` })),
+  users: users.map((value) => ({ value, label: `U${value}` })),
+  resolutions: [{ value: '0', label: 'Fixed' }]
+})
+const yes = { confirm: async () => true, pickMember: async () => undefined }
+
+test('batch mode: ticks go when it is turned off or other rows load', async () => {
+  const fake = fakeHost({ 'issues.list': () => ({ issues: [row('APP-1'), row('APP-2')], total: 2 }) })
+  const app = new App(fake.host)
+  await app.loadIssues()
+  assert.equal(app.state.batchMode, false)
+  app.toggleBatchMode()
+  app.select('issues', ['APP-1', 'APP-2'], true)
+  app.select('issues', ['APP-1'], false)
+  assert.deepEqual(app.selectedIn('issues'), ['APP-2'])
+  assert.deepEqual(app.selectedIn('home'), [])
+  await app.loadIssues()
+  assert.deepEqual(app.selectedIn('issues'), [])
+  app.select('issues', ['APP-1'], true)
+  app.toggleBatchMode()
+  assert.equal(app.state.batchMode, false)
+  assert.deepEqual(app.state.selection.keys, [])
+})
+
+test('a batch offers what every project has, updates one by one and keeps failures ticked', async () => {
+  let fail = true
+  const fake = fakeHost({
+    'auth.status': () => session,
+    'issues.list': () => ({ issues: [{ ...row('APP-1'), projectId: 10 }, { ...row('APP-2'), projectId: 10 }, { ...row('WEB-1'), projectId: 11 }], total: 3 }),
+    'meta.get': ({ projectId }) => (projectId === '11' ? batchMeta(['1', '4'], ['8', '7']) : batchMeta(['1', '4', '99'], ['7'])),
+    'issue.setValues': ({ key }) => {
+      if (key === 'APP-2' && fail) throw new Error('Backlog 403: No permission')
+      return { row: { ...row(key), projectId: 10, status: 'Closed', statusId: 4 }, changed: key !== 'WEB-1' }
+    }
+  })
+  const app = new App(fake.host)
+  await app.start()
+  await app.loadIssues()
+  app.toggleBatchMode()
+  app.select('issues', ['APP-1', 'APP-2', 'WEB-1'], true)
+  await app.openBatch()
+  assert.deepEqual(app.state.batch.options!.statuses.map((o) => o.value), ['1', '4'])
+  assert.deepEqual(app.state.batch.options!.users.map((o) => o.value), ['7'])
+
+  app.setBatchValue('statusId', '4')
+  app.setBatchValue('startDate', '2026-12-05')
+  app.setBatchValue('dueDate', '2026-12-01')
+  app.dialogs = yes
+  await app.saveBatch()
+  assert.deepEqual(fake.of('issue.setValues'), [], 'a start after the due date is not sent')
+  app.setBatchValue('startDate', undefined)
+  app.setBatchValue('dueDate', '')
+  app.dialogs = { ...yes, confirm: async () => false }
+  await app.saveBatch()
+  assert.deepEqual(fake.of('issue.setValues'), [], 'nothing without a yes')
+
+  app.dialogs = yes
+  await app.saveBatch()
+  assert.deepEqual(
+    fake.of('issue.setValues'),
+    ['APP-1', 'APP-2', 'WEB-1'].map((key) => ({ accountId: 'a', key, values: { statusId: '4', dueDate: '' } }))
+  )
+  assert.deepEqual(app.state.issueList.rows.map((r) => r.statusId), [4, 1, 4])
+  assert.deepEqual(app.selectedIn('issues'), ['APP-2'])
+  assert.deepEqual(app.state.batch.failed, [{ key: 'APP-2', error: 'Backlog 403: No permission' }])
+  assert.equal(app.state.batch.open, true)
+  assert.equal(app.state.notice!.text, 'Updated 1 issue, 1 already had these values, 1 failed.')
+
+  fail = false
+  await app.saveBatch()
+  assert.deepEqual(app.selectedIn('issues'), [])
+  assert.equal(app.state.batch.open, false)
+  assert.deepEqual(app.state.batch.values, {})
+})
+
+test('a batch ends when it is stopped, over the rate limit, or when the account changes', async () => {
+  for (const how of ['stop', 'limit', 'account'] as const) {
+    const fake = fakeHost({
+      'auth.status': () => session,
+      'issues.list': () => ({ issues: ['APP-1', 'APP-2', 'APP-3'].map((k) => ({ ...row(k), projectId: 10 })), total: 3 }),
+      'meta.get': () => batchMeta(['4'], []),
+      'issue.setValues': ({ key }) => {
+        if (how === 'limit') throw new Error('Backlog 429: Too many requests')
+        if (how === 'stop') app.stopBatch()
+        else app.applyAuth({ ...session, session: { ...session.session, accountId: 'b' } })
+        return { row: { ...row(key), projectId: 10 }, changed: true }
+      }
+    })
+    const app = new App(fake.host, yes)
+    await app.start()
+    await app.loadIssues()
+    app.select('issues', ['APP-1', 'APP-2', 'APP-3'], true)
+    await app.openBatch()
+    app.setBatchValue('statusId', '4')
+    await app.saveBatch()
+    assert.equal(fake.of('issue.setValues').length, 1, how)
+    assert.equal(app.state.batch.saving, null, how)
+    assert.equal(app.selectedIn('issues').length, { stop: 2, limit: 3, account: 0 }[how], how)
+  }
 })

@@ -3,6 +3,7 @@
 import { h } from './vendor/preact.js';
 import { useRef, useState } from './vendor/hooks.js';
 import { ago, COLUMN_ORDER, COLUMNS, columnsOf, MIN_WIDTH, widthOf } from './app.js';
+import { BatchBar } from './batch.js';
 import { Icon } from './icons.js';
 import { Button, Checkbox, cx, Empty, openMenu, Pill, Priority, Spinner, statusColor, useApp } from './ui.js';
 export const issueUrl = (space, key) => `https://${space}/view/${encodeURIComponent(key)}`;
@@ -57,6 +58,8 @@ function ColumnPicker({ table, defaults, onClose }) {
             h(Button, { size: "sm", variant: "ghost", icon: "refresh", onClick: () => app.resetColumns(table) }, "Reset columns and widths"),
             h(Button, { size: "sm", variant: "ghost", onClick: onClose }, "Done"))));
 }
+/** The tick box column, px. */
+const CHECK_WIDTH = 32;
 export function IssueTable(p) {
     const [s, app] = useApp();
     const [picking, setPicking] = useState(false);
@@ -64,8 +67,20 @@ export function IssueTable(p) {
     const [drag, setDrag] = useState(null);
     const columns = columnsOf(s, p.table, p.defaults);
     const width = (c) => (drag?.column === c ? drag.width : widthOf(s, p.table, c));
-    const total = columns.reduce((sum, c) => sum + width(c), 0);
+    const total = columns.reduce((sum, c) => sum + width(c), s.batchMode ? CHECK_WIDTH : 0);
     const startX = useRef(0);
+    const selected = new Set(app.selectedIn(p.table));
+    const locked = Boolean(s.batch.saving);
+    const all = p.list.rows.length > 0 && p.list.rows.every((r) => selected.has(r.key));
+    /** The last row ticked: Shift+click ticks everything from it. */
+    const lastTicked = useRef(null);
+    const tick = (key, on, range) => {
+        const keys = p.list.rows.map((r) => r.key);
+        const from = range && lastTicked.current ? keys.indexOf(lastTicked.current) : -1;
+        const to = keys.indexOf(key);
+        app.select(p.table, from < 0 ? [key] : keys.slice(Math.min(from, to), Math.max(from, to) + 1), on);
+        lastTicked.current = key;
+    };
     const startResize = (e, column) => {
         e.preventDefault();
         e.stopPropagation();
@@ -98,32 +113,49 @@ export function IssueTable(p) {
     return (h("div", { class: "issue-table" },
         h("div", { class: "table-toolbar" },
             h("span", { class: "muted" }, p.list.loading && !p.list.rows.length ? 'Loading…' : `${p.list.rows.length} of ${p.list.total}`),
+            h(Button, { size: "sm", variant: "ghost", icon: "edit", class: "batch-toggle", active: s.batchMode, disabled: locked, title: s.batchMode ? 'Hide the tick boxes' : 'Tick issues to update them together', onClick: () => app.toggleBatchMode() }, "Batch edit"),
             h(Button, { size: "sm", variant: "ghost", icon: "columns", active: picking, onClick: () => setPicking(!picking) }, `Columns (${columns.length})`)),
         picking ? h(ColumnPicker, { table: p.table, defaults: p.defaults, onClose: () => setPicking(false) }) : null,
         p.list.error ? h("div", { class: "notice tone-danger" }, p.list.error) : null,
         h("div", { class: "table-scroll" },
             h("table", { class: "table", style: { width: `${total}px` }, "aria-label": p.label },
-                h("colgroup", null, columns.map((c) => (h("col", { key: c, style: { width: `${width(c)}px` } })))),
+                h("colgroup", null,
+                    s.batchMode ? h("col", { key: "check", style: { width: `${CHECK_WIDTH}px` } }) : null,
+                    columns.map((c) => (h("col", { key: c, style: { width: `${width(c)}px` } })))),
                 h("thead", null,
-                    h("tr", null, columns.map((c) => {
-                        const def = COLUMNS[c];
-                        const sorted = p.sort.column === c;
-                        return (h("th", { key: c, class: cx(def.sortable && 'sortable', sorted && 'is-sorted', def.align === 'end' && 'align-end'), "aria-sort": sorted ? (p.sort.direction === 'asc' ? 'ascending' : 'descending') : undefined, onClick: () => sortBy(c) },
-                            h("span", { class: "th-label" }, def.label),
-                            sorted ? h(Icon, { name: p.sort.direction === 'asc' ? 'up' : 'down', size: 12 }) : null,
-                            h("span", { class: cx('resizer', drag?.column === c && 'is-dragging'), title: `Drag to size ${def.label}; double-click for the default`, onPointerDown: (e) => startResize(e, c), onClick: (e) => e.stopPropagation(), onDblClick: (e) => {
-                                    e.stopPropagation();
-                                    app.setWidth(p.table, c, def.width);
-                                } })));
-                    }))),
-                h("tbody", null, p.list.rows.map((row) => (h("tr", { key: row.key, tabIndex: 0, class: "issue-row", onClick: () => app.openFromList(row.key), onKeyDown: (e) => {
+                    h("tr", null,
+                        s.batchMode ? (h("th", { key: "check", class: "col-check" },
+                            h("input", { type: "checkbox", "aria-label": "Select every loaded issue", title: "Select every loaded issue", checked: all, ref: (el) => {
+                                    if (el)
+                                        el.indeterminate = !all && selected.size > 0;
+                                }, disabled: locked || !p.list.rows.length, onChange: () => app.select(p.table, p.list.rows.map((r) => r.key), !all) }))) : null,
+                        columns.map((c) => {
+                            const def = COLUMNS[c];
+                            const sorted = p.sort.column === c;
+                            return (h("th", { key: c, class: cx(def.sortable && 'sortable', sorted && 'is-sorted', def.align === 'end' && 'align-end'), "aria-sort": sorted ? (p.sort.direction === 'asc' ? 'ascending' : 'descending') : undefined, onClick: () => sortBy(c) },
+                                h("span", { class: "th-label" }, def.label),
+                                sorted ? h(Icon, { name: p.sort.direction === 'asc' ? 'up' : 'down', size: 12 }) : null,
+                                h("span", { class: cx('resizer', drag?.column === c && 'is-dragging'), title: `Drag to size ${def.label}; double-click for the default`, onPointerDown: (e) => startResize(e, c), onClick: (e) => e.stopPropagation(), onDblClick: (e) => {
+                                        e.stopPropagation();
+                                        app.setWidth(p.table, c, def.width);
+                                    } })));
+                        }))),
+                h("tbody", null, p.list.rows.map((row) => (h("tr", { key: row.key, tabIndex: 0, class: cx('issue-row', selected.has(row.key) && 'is-selected'), onClick: () => app.openFromList(row.key), onKeyDown: (e) => {
                         if (e.key === 'Enter')
                             app.openFromList(row.key);
                         if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
                             openMenu(e, issueMenu(app, row.key, row.summary, row));
-                    }, onContextMenu: (e) => openMenu(e, issueMenu(app, row.key, row.summary, row)) }, columns.map((c) => (h("td", { key: c, class: cx(`col-${c}`, COLUMNS[c].align === 'end' && 'align-end'), title: c === 'summary' ? row.summary : undefined },
-                    h(Cell, { column: c, row: row }))))))))),
+                    }, onContextMenu: (e) => openMenu(e, issueMenu(app, row.key, row.summary, row)) },
+                    s.batchMode ? (h("td", { key: "check", class: "col-check", onClick: (e) => {
+                            e.stopPropagation();
+                            if (!locked)
+                                tick(row.key, !selected.has(row.key), e.shiftKey);
+                        }, onKeyDown: (e) => e.key === 'Enter' && e.stopPropagation() },
+                        h("input", { type: "checkbox", "aria-label": `Select ${row.key}`, title: "Shift+click selects a range", checked: selected.has(row.key), disabled: locked }))) : null,
+                    columns.map((c) => (h("td", { key: c, class: cx(`col-${c}`, COLUMNS[c].align === 'end' && 'align-end'), title: c === 'summary' ? row.summary : undefined },
+                        h(Cell, { column: c, row: row }))))))))),
             !p.list.rows.length && !p.list.loading && !p.list.error ? h(Empty, { icon: "list" }, "No issues to display.") : null),
         p.list.loading ? h(Spinner, { label: "Loading issues" }) : null,
-        !p.list.loading && p.list.rows.length < p.list.total ? (h(Button, { variant: "ghost", class: "load-more", onClick: p.onLoadMore }, `Load more (${p.list.total - p.list.rows.length} left)`)) : null));
+        !p.list.loading && p.list.rows.length < p.list.total ? (h(Button, { variant: "ghost", class: "load-more", onClick: p.onLoadMore }, `Load more (${p.list.total - p.list.rows.length} left)`)) : null,
+        h(BatchBar, { table: p.table })));
 }

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "backlog-tasks",
   "name": "Backlog Tasks (Unofficial)",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "description": "Unofficial community plugin, not made or endorsed by Nulab. Nulab Backlog in Orca: your issues, filters, details with linked issues and pull requests, attachments, and one-click hand-off to an agent with a skill.",
   "author": {
     "name": "ngxuancam",

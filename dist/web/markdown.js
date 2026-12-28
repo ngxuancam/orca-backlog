@@ -32,10 +32,10 @@ export function toHtml(text) {
  * Fills each image placeholder once it nears the view: one request per image, cached by the app,
  * so a long description with many screenshots costs nothing until it is scrolled to.
  */
-function useLazyImages(root, issueKey, html, app) {
+function useLazyImages(root, source, html, app) {
     useEffect(() => {
         const el = root.current;
-        if (!el || !issueKey)
+        if (!el || !source)
             return;
         const holders = [...el.querySelectorAll('.att-img[data-att]')];
         if (!holders.length)
@@ -43,7 +43,7 @@ function useLazyImages(root, issueKey, html, app) {
         const load = (holder) => {
             const id = Number(holder.dataset.att);
             app
-                .imageUrl(issueKey, id)
+                .imageUrl(source, id)
                 .then((url) => {
                 if (!holder.isConnected)
                     return;
@@ -69,25 +69,26 @@ function useLazyImages(root, issueKey, html, app) {
         }, { rootMargin: '300px 0px' });
         holders.forEach((holder) => seen.observe(holder));
         return () => seen.disconnect();
-    }, [html, issueKey]);
+    }, [html, source]);
 }
-export function Markdown({ text, issueKey, place, class: cls }) {
+/** `source` owns the images: an issue key, or a `PullRequest.key`. */
+export function Markdown({ text, source, place, class: cls }) {
     const [, app] = useApp();
     const html = useMemo(() => toHtml(text), [text]);
     const root = useRef(null);
-    useLazyImages(root, issueKey, html, app);
+    useLazyImages(root, source, html, app);
     const linkOf = (e) => e.target.closest?.('a[href]');
     return (h("div", { ref: root, class: cx('markdown', cls), onKeyDown: (e) => {
             const att = e.target.closest?.('[data-att]');
-            if (att && issueKey && (e.key === 'Enter' || e.key === ' ')) {
+            if (att && source && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
-                void app.openAttachment(issueKey, Number(att.dataset.att), place);
+                void app.openAttachment(source, Number(att.dataset.att), place);
             }
         }, dangerouslySetInnerHTML: { __html: html }, onClick: (e) => {
             const att = e.target.closest?.('[data-att]');
-            if (att && issueKey) {
+            if (att && source) {
                 e.preventDefault();
-                return void app.openAttachment(issueKey, Number(att.dataset.att), place);
+                return void app.openAttachment(source, Number(att.dataset.att), place);
             }
             const a = linkOf(e);
             if (!a)

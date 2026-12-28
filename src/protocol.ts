@@ -1,5 +1,8 @@
 // The panel <-> worker contract, declared once: src/web (the panel) and src/worker.ts both read it.
 
+/** A release of this plugin newer than the one installed. */
+export type NewerRelease = { version: string; url: string }
+
 /** A choice; `color` (`#rrggbb`) for statuses and issue types, drawn as a dot like Backlog's. */
 export type Option = { value: string; label: string; color?: string }
 
@@ -220,6 +223,18 @@ export type PullRequest = {
   issueKey?: string | null
 }
 
+/** A pull request opened in the panel. */
+export type PullRequestDetail = PullRequest & {
+  description: string
+  created: number
+  /** Oldest first; `moreComments`: Backlog has older ones than these. */
+  comments: { id: number; author: string; authorId: number; content: string; created: number }[]
+  moreComments: boolean
+}
+
+/** One changed file; `patch` is its unified diff, null when Backlog gives none or it is `tooLarge`. */
+export type PullRequestFile = { path: string; changeType: string; patch: string | null; tooLarge: boolean }
+
 /** Backlog's pull request statuses. Only open ones are checked for conflicts. */
 export const PR_OPEN = 1
 
@@ -300,9 +315,27 @@ export type AiAnswer = {
   text: string
   /** Backlog tools the assistant ran (searching issues, reading a wiki page…), by name. */
   tools: string[]
-  /** A change the assistant wants to make (add or update an issue…): approved only on the web. */
-  approval: string | null
+  /** Changes the assistant wants to make (add or update an issue…), each waiting for a yes or no. */
+  approvals: AiApproval[]
 }
+
+/** A change the assistant proposes; nothing is changed in Backlog until it is approved. */
+export type AiApproval = {
+  toolCallId: string
+  /** The paused run that goes on once decided; null when Backlog kept none (decided on the web then). */
+  runId: string | null
+  /** The tool it would run, such as `add-issue-tool`. */
+  tool: string
+  /** What it would run it with, all of it, to read before saying yes. */
+  args: Record<string, unknown>
+}
+
+/** What came of a decision: the rest of the assistant's answer. `failed`: why the change was not made. */
+export type AiDecision = AiAnswer & { failed: string | null }
+
+/** A prompt saved in Backlog AI's own list, shared with its web chat. */
+export type AiPrompt = { id: string; title: string; body: string; scheduled: boolean }
+export type AiPrompts = { items: AiPrompt[]; limits: { count: number; title: number; body: number } }
 
 /** A file waiting in the worker to go with the next comment (`IssueChanges.files`). */
 export type PendingFile = { id: string; name: string; size: number; kind: AttachmentKind }
@@ -312,6 +345,11 @@ export type PendingFile = { id: string; name: string; size: number; kind: Attach
  * pending files, uploaded and attached to the comment; images also show in its text.
  */
 export type IssueChanges = Partial<IssueFields> & { comment?: string; files?: string[] }
+
+/** Values set on many issues at once: only the fields to change; `''` clears one. */
+export type BatchValues = Partial<
+  Pick<IssueFields, 'statusId' | 'resolutionId' | 'assigneeId' | 'startDate' | 'dueDate' | 'estimatedHours' | 'actualHours'>
+>
 
 /** A web link of an issue: its own page, a pull request, or one written in its text. */
 export type IssueLink = { url: string; label: string; from: 'issue' | 'pull request' | 'description' | 'comment' }
@@ -387,18 +425,32 @@ declare module 'orca' {
     /** Saves changed fields (with the comment, if any), or only adds the comment; answers the issue again. */
     'issue.update': { input: { key: string; changes: IssueChanges }; output: IssueDetail }
     /**
+     * Sets values on one issue of a batch (the panel asks once per issue) and answers its new row.
+     * Only values that differ are sent; `changed` is false when it already had them all. Refused
+     * when `accountId` is no longer the account in use: the same key may exist in another space.
+     */
+    'issue.setValues': { input: { accountId: string; key: string; values: BatchValues }; output: { row: IssueRow; changed: boolean } }
+    /**
      * Asks the Backlog AI Assistant, through the web chat in a tab of Orca's browser signed in to
      * the space (opened, unshown, when there is none). Unofficial: Backlog has no API for it.
      */
     'ai.ask': { input: { question: string; threadId?: string | null }; output: AiAnswer }
+    /** Approves or declines a change proposed in an answer this worker gave; approving makes it in Backlog. */
+    'ai.decide': { input: { toolCallId: string; approved: boolean }; output: AiDecision }
+    /** The person's saved prompts. */
+    'ai.prompts': { output: AiPrompts }
+    /** Saves a prompt (a new one without `id`); answers the list. */
+    'ai.prompt.save': { input: { id?: string | null; title: string; body: string }; output: AiPrompts }
+    'ai.prompt.delete': { input: { id: string }; output: AiPrompts }
     /** Shows the space in Orca's browser with the assistant's chat open (on the thread, if given). */
     'ai.open': { input: { threadId?: string | null }; output: { opened: true } }
     /**
      * Whether this user can use the assistant: from a page of the space in Orca's browser (one is
-     * opened, unshown, the first time). Remembered for a day; `recheck` looks again.
+     * opened, unshown, the first time). Remembered for a day; `recheck` looks again; `watch` looks
+     * again only in a tab already open (what the panel asks while it waits for a sign-in).
      */
     /** `reason`: why it could not be told (state `unknown`), to show instead of failing quietly. */
-    'ai.status': { input: { recheck?: boolean }; output: { state: 'available' | 'unavailable' | 'signedOut' | 'unknown'; reason?: string } }
+    'ai.status': { input: { recheck?: boolean; watch?: boolean }; output: { state: 'available' | 'unavailable' | 'signedOut' | 'unknown'; reason?: string } }
     /** The chats with the assistant, newest first, and how much of the month's credit is used. */
     'ai.history': {
       output: { threads: { id: string; title: string; updated: number }[]; usage: { state: string; percent: number | null } | null }
@@ -424,6 +476,7 @@ declare module 'orca' {
     'link.copy': { input: { url: string }; output: { copied: true } }
     /** Opens a link in a tab of Orca's own browser, in the focused workspace. */
     'link.openInOrca': { input: { url: string }; output: { opened: true } }
+    // In the next two, `key` is an issue key or a `PullRequest.key`.
     /** Images and videos open in Orca's preview; other files land in Downloads and their folder opens. */
     'attachment.open': {
       input: { key: string; attachmentId: number }
@@ -431,11 +484,18 @@ declare module 'orca' {
     }
     /**
      * An image attachment's bytes (base64) to show inline in the web panel, whose frame has no
-     * network; images over 8 MB are refused (open them instead).
+     * network; images over 8 MB are refused (open them instead). Orca caps one answer at 1 MiB, so a
+     * larger image comes in parts: ask again from `next` until it is null, then join the bytes.
      */
-    'attachment.data': { input: { key: string; attachmentId: number }; output: { mime: string; data: string } }
+    'attachment.data': { input: { key: string; attachmentId: number; offset?: number }; output: { mime: string; data: string; next: number | null } }
     /** A user's Backlog icon, to draw avatars; cached while the worker runs. */
     'user.icon': { input: { userId: number }; output: { mime: string; data: string } }
+    /** One pull request (by `PullRequest.key`, from an earlier list) with its description and comments. */
+    'pullRequest.get': { input: { key: string }; output: PullRequestDetail }
+    /** Its changed files, a page at a time from `offset`. */
+    'pullRequest.files': { input: { key: string; offset: number }; output: { files: PullRequestFile[]; hasMore: boolean } }
+    /** Posts a comment on it. */
+    'pullRequest.comment': { input: { key: string; content: string }; output: PullRequestDetail }
     /** Sets the assignee of a pull request (by `PullRequest.key`, from an earlier list); `null` clears it. */
     'pullRequest.assign': { input: { key: string; assigneeId: number | null }; output: { ok: true } }
     'notify.get': { output: NotifyStatus }
@@ -446,7 +506,10 @@ declare module 'orca' {
     /** Shows a sample notification; `delivered` false when the OS kept it back. */
     'notify.test': { output: { delivered: boolean } }
     /** Asks GitHub for a newer release now; the status bar item shows it when there is one. */
-    'update.check': { output: { installed: string; newer: { version: string; url: string } | null } }
+    'update.get': { output: { newer: NewerRelease | null } }
+    /** Shows the newer release's notes in Orca's browser. */
+    'update.open': { output: { opened: true } }
+    'update.check': { output: { installed: string; newer: NewerRelease | null } }
     /** backlog-mcp-server for each agent: on this computer, and set up or not (user-wide, Orca profiles, focused workspace). */
     'mcp.status': { output: McpAgent[] }
     /** Sets backlog-mcp-server up for these agents with the account in use (its key goes in their config). */
@@ -476,5 +539,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     /** Posted to every open panel after the account changes, so a second panel stays in step. */
     'auth.changed': AuthState
+    /** Posted after each look for a newer release: the panel's Update button shows while there is one. */
+    'update.changed': { newer: NewerRelease | null }
   }
 }

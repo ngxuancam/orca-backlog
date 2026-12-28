@@ -37,16 +37,16 @@ export function toHtml(text: string): string {
  * Fills each image placeholder once it nears the view: one request per image, cached by the app,
  * so a long description with many screenshots costs nothing until it is scrolled to.
  */
-function useLazyImages(root: { current: HTMLElement | null }, issueKey: string | undefined, html: string, app: ReturnType<typeof useApp>[1]) {
+function useLazyImages(root: { current: HTMLElement | null }, source: string | undefined, html: string, app: ReturnType<typeof useApp>[1]) {
   useEffect(() => {
     const el = root.current
-    if (!el || !issueKey) return
+    if (!el || !source) return
     const holders = [...el.querySelectorAll<HTMLElement>('.att-img[data-att]')]
     if (!holders.length) return
     const load = (holder: HTMLElement) => {
       const id = Number(holder.dataset.att)
       app
-        .imageUrl(issueKey, id)
+        .imageUrl(source, id)
         .then((url) => {
           if (!holder.isConnected) return
           const img = document.createElement('img')
@@ -72,14 +72,15 @@ function useLazyImages(root: { current: HTMLElement | null }, issueKey: string |
     )
     holders.forEach((holder) => seen.observe(holder))
     return () => seen.disconnect()
-  }, [html, issueKey])
+  }, [html, source])
 }
 
-export function Markdown({ text, issueKey, place, class: cls }: { text: string; issueKey?: string; place: Place; class?: string }) {
+/** `source` owns the images: an issue key, or a `PullRequest.key`. */
+export function Markdown({ text, source, place, class: cls }: { text: string; source?: string; place: Place; class?: string }) {
   const [, app] = useApp()
   const html = useMemo(() => toHtml(text), [text])
   const root = useRef<HTMLDivElement>(null)
-  useLazyImages(root, issueKey, html, app)
+  useLazyImages(root, source, html, app)
   const linkOf = (e: Event) => (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
   return (
     <div
@@ -87,17 +88,17 @@ export function Markdown({ text, issueKey, place, class: cls }: { text: string; 
       class={cx('markdown', cls)}
       onKeyDown={(e) => {
         const att = (e.target as Element).closest?.('[data-att]') as HTMLElement | null
-        if (att && issueKey && (e.key === 'Enter' || e.key === ' ')) {
+        if (att && source && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault()
-          void app.openAttachment(issueKey, Number(att.dataset.att), place)
+          void app.openAttachment(source, Number(att.dataset.att), place)
         }
       }}
       dangerouslySetInnerHTML={{ __html: html }}
       onClick={(e) => {
         const att = (e.target as Element).closest?.('[data-att]') as HTMLElement | null
-        if (att && issueKey) {
+        if (att && source) {
           e.preventDefault()
-          return void app.openAttachment(issueKey, Number(att.dataset.att), place)
+          return void app.openAttachment(source, Number(att.dataset.att), place)
         }
         const a = linkOf(e)
         if (!a) return

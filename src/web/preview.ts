@@ -14,9 +14,10 @@ for (const [name, value] of Object.entries(palette)) document.documentElement.st
 document.documentElement.classList.add(dark ? 'dark' : 'light')
 
 const now = Date.now()
-const answer = (text: string) => ({ threadId: 't1', text, tools: ['search-issues-tool'], approval: null })
+const answer = (text: string) => ({ threadId: 't1', text, tools: ['search-issues-tool'], approvals: [] })
 const extra: Record<string, (input: never) => unknown> = {
-  'ai.status': () => ({ state: 'available' }),
+  'ai.status': () => ({ state: flags.includes('signin') ? 'signedOut' : 'available' }),
+  'update.get': () => ({ newer: flags.includes('update') ? { version: '9.9.9', url: 'https://example.com/' } : null }),
   'ai.history': () => ({
     threads: [
       { id: 't1', title: 'Checkout bugs this sprint', updated: now - 3_600_000 },
@@ -31,11 +32,40 @@ const extra: Record<string, (input: never) => unknown> = {
     ],
     more: false
   }),
-  'ai.ask': (input: { question: string }) => new Promise((resolve) => setTimeout(() => resolve(answer(`You asked: *${input.question}*. This is the preview, so the answer is made up.`)), 1200)),
+  'mcp.status': () => [],
+  'ai.prompts': () => ({
+    items: [
+      { id: 'p1', title: 'Weekly summary', body: 'Summarise what changed in SHOP this week.', scheduled: true },
+      { id: 'p2', title: '', body: 'Which of my issues are overdue?', scheduled: false }
+    ],
+    limits: { count: 5, title: 100, body: 2000 }
+  }),
+  'ai.decide': (input: { approved: boolean }) => ({ ...answer(input.approved ? 'Added **SHOP-151**.' : 'All right, nothing was added.'), failed: null }),
+  'ai.ask': (input: { question: string }) => new Promise((resolve) => setTimeout(() => resolve({
+    ...answer(`You asked: *${input.question}*. This is the preview, so the answer is made up.`),
+    // `&approval`: the answer proposes a change.
+    approvals: flags.includes('approval') ? [{ toolCallId: 'c1', runId: 'r1', tool: 'add-issue-tool', args: { projectKey: 'SHOP', summary: 'Apple Pay button is off on iPad', description: 'Seen on iPad Safari.\nExpected: aligned with the card form.', priorityId: 3 } }] : []
+  }), 1200)),
   'runs.get': () => [{ workspaceId: 'w1', label: 'acme-shop / fix-SHOP-142', branch: 'fix/SHOP-142', agent: 'claude', skill: 'fixbug-backlog', startedAt: now - 40 * 60_000 }],
   'files.put': (input: { name: string; data: string }) => ({ id: `f${Math.random()}`, name: input.name, size: Math.round((input.data.length * 3) / 4), kind: /\.(png|jpe?g|gif|webp)$/i.test(input.name) ? 'image' : 'file' }),
   'files.drop': () => ({ dropped: 1 }),
   'pullRequest.assign': () => ({ ok: true }),
+  'pullRequest.get': () => ({
+    ...(requests as unknown as { 'pullRequests.mine': () => object[] })['pullRequests.mine']()[0]!,
+    projectId: 10,
+    issueKey: 'SHOP-142',
+    description: 'Aligns the Apple Pay button with the card form.\n\n- [x] Safari\n- [x] Chrome',
+    created: now - 3 * 86_400_000,
+    comments: [{ id: 1, author: 'Sam Lee', authorId: 2, content: 'Looks good. Can we keep the **8px** gap on mobile?\n\n![gap.png](attachment:1)', created: now - 7_200_000 }],
+    moreComments: false
+  }),
+  'pullRequest.files': () => ({
+    files: [
+      { path: 'src/checkout/ApplePay.css', changeType: 'M', patch: '@@ -1,4 +1,4 @@\n .apple-pay {\n-  margin-left: 12px;\n+  margin-inline: 0;\n   height: 44px;\n }\n', tooLarge: false },
+      { path: 'assets/apple-pay.png', changeType: 'A', patch: null, tooLarge: false }
+    ],
+    hasMore: false
+  }),
   // User 1 has a drawn icon; the others have none, so their initials show.
   'user.icon': (input: { userId: number }) => {
     if (input.userId !== 1) return Promise.reject(new Error('no icon'))
@@ -84,7 +114,7 @@ const extra: Record<string, (input: never) => unknown> = {
         g.font = 'bold 22px sans-serif'
         g.fillText('Checkout', 60, 80)
         g.fillText(' Pay', 120, 282)
-        resolve({ mime: 'image/png', data: canvas.toDataURL('image/png').split(',')[1] })
+        resolve({ mime: 'image/png', data: canvas.toDataURL('image/png').split(',')[1], next: null })
       }, 600)
     )
 }
@@ -106,6 +136,14 @@ const empty: Record<string, (input: never) => unknown> = flags.includes('empty')
       'ai.history': () => ({ threads: [], usage: null })
     }
   : {}
+extra['issue.setValues'] = (({ key, values }: { key: string; values: { statusId?: string; dueDate?: string } }) => {
+  // One that fails, to see how failures are listed.
+  if (key === 'MOB-88') return Promise.reject(new Error('Backlog 403: No permission'))
+  const { issues } = (extra['issues.list'] as unknown as () => { issues: { key: string; status: string; statusId: number; due: string | null }[] })()
+  const row = issues.find((r) => r.key === key)!
+  const status = { 1: 'Open', 2: 'In Progress', 3: 'Resolved', 4: 'Closed' }[Number(values.statusId)]
+  return { row: { ...row, ...(status ? { status, statusId: Number(values.statusId) } : {}), ...(values.dueDate !== undefined ? { due: values.dueDate || null } : {}) }, changed: true }
+}) as (input: never) => unknown
 extra['issue.update'] = () => extra['issue.get']!(undefined as never)
 const handlers: Record<string, (input: never) => unknown> = {
   ...(requests as unknown as Record<string, (input: never) => unknown>),

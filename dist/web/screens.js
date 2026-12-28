@@ -1,6 +1,7 @@
 // The top bar, Home (projects, my pull requests, My Issues) and a project's issue list.
 import { h } from './vendor/preact.js';
 import { advancedCount, ADVANCED, DUE_TABS, SUBTASKING } from './app.js';
+import { BatchSheet } from './batch.js';
 import { Icon } from './icons.js';
 import { IssueTable } from './table.js';
 import { Avatar, Badge, Button, Callout, Checkbox, Empty, IconButton, MoreButton, Notice, openMenu, Section, Segmented, Select, Spinner, useApp } from './ui.js';
@@ -8,6 +9,13 @@ import { Avatar, Badge, Button, Callout, Checkbox, Empty, IconButton, MoreButton
 const MAX_OPTIONS = 500;
 export const withAll = (label, options) => [{ value: 'all', label }, ...options.slice(0, MAX_OPTIONS)];
 // --- Top bar -------------------------------------------------------------------------------------
+/** Always in the top bar while a newer release is out; opens its notes. */
+export function UpdateButton() {
+    const [s, app] = useApp();
+    if (!s.update)
+        return null;
+    return (h(Button, { size: "sm", variant: "primary", icon: "download", title: `Backlog Tasks v${s.update.version} is out. Press to see what is new.`, onClick: () => void app.openUpdate() }, "Update"));
+}
 export function TopBar({ title, back, children }) {
     const [s, app] = useApp();
     return (h("header", { class: "topbar" },
@@ -15,6 +23,7 @@ export function TopBar({ title, back, children }) {
             back ? h(IconButton, { icon: "back", label: "Back", onClick: back }) : h("span", { class: "brand-mark", "aria-hidden": "true" }),
             h("h1", { class: "topbar-title", title: title }, title),
             h("div", { class: "topbar-actions" },
+                h(UpdateButton, null),
                 children,
                 s.screen !== 'ai' ? h(IconButton, { icon: "bot", label: "Backlog AI", onClick: () => app.openAi() }) : null,
                 h(IconButton, { icon: "refresh", label: "Refresh", onClick: () => app.refresh() }),
@@ -57,7 +66,7 @@ export function linkMenu(app, place, url, extra = []) {
         ...(extra.length ? ['separator', ...extra] : [])
     ];
 }
-/** One pull request: a click opens it; right-click or ⋯ for more; a red Conflict when git finds one. */
+/** One pull request: a click opens its details here; right-click or ⋯ for more; a red Conflict when git finds one. */
 export function PrRow({ pr, place, check, showProject }) {
     const [, app] = useApp();
     const items = () => linkMenu(app, place, pr.url, [
@@ -66,7 +75,7 @@ export function PrRow({ pr, place, check, showProject }) {
     ]);
     const conflict = check && check !== 'checking' && check.state === 'conflict' ? check : null;
     return (h("div", { class: "link-row", onContextMenu: (e) => openMenu(e, items()) },
-        h("button", { type: "button", class: "link-main", onClick: () => void app.openLink(place, pr.url), title: pr.url },
+        h("button", { type: "button", class: "link-main", onClick: () => app.openPullRequest(pr), title: `#${pr.number} ${pr.summary}` },
             h(Icon, { name: "pr" }),
             h("span", { class: "link-text" },
                 h("span", { class: "link-title" },
@@ -136,7 +145,8 @@ export function HomeView({ me }) {
                     ], value: d.who, counts: s.dashCounts, onChange: (who) => app.setDashboard({ who }) }),
                 h(Segmented, { options: DUE_TABS, value: d.due, counts: s.dashCounts, onChange: (due) => app.setDashboard({ due }) }),
                 h(IssueTable, { table: "home", label: "My issues", list: s.dashList, defaults: ['type', 'key', 'summary', 'priority', 'status', 'due'], sort: d.sort, onSort: (sort) => app.setDashboard({ sort }), onLoadMore: () => app.loadDashboard(true) })),
-            h(Notice, { place: "issues" }))));
+            h(Notice, { place: "issues" })),
+        h(BatchSheet, null)));
 }
 // --- Issues --------------------------------------------------------------------------------------
 function AdvancedFilters() {
@@ -186,5 +196,6 @@ export function IssuesView({ me }) {
                 h(Select, { label: "Priority", value: f.priorityId, options: withAll('All priorities', m?.priorities ?? []), onChange: (priorityId) => app.setFilter({ priorityId }) })),
             h(AdvancedFilters, null),
             h(IssueTable, { table: "issues", label: "Issues", list: s.issueList, defaults: ['type', 'key', 'summary', 'assignee', 'status', 'priority', 'due', 'updated'], sort: f.sort, onSort: (sort) => app.setFilter({ sort }), onLoadMore: () => void app.loadIssues(true) }),
-            h(Notice, { place: "issues" }))));
+            h(Notice, { place: "issues" })),
+        h(BatchSheet, null)));
 }

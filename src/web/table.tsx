@@ -3,7 +3,8 @@
 import { h } from './vendor/preact.js'
 import { useRef, useState } from './vendor/hooks.js'
 import type { IssueRow } from '../protocol.js'
-import { ago, COLUMN_ORDER, COLUMNS, columnsOf, MIN_WIDTH, widthOf, type App, type ListState, type Sort } from './app.js'
+import { ago, COLUMN_ORDER, COLUMNS, columnsOf, MIN_WIDTH, widthOf, type App, type ListState, type Sort, type TableId } from './app.js'
+import { BatchBar } from './batch.js'
 import { Icon } from './icons.js'
 import { Button, Checkbox, cx, Empty, openMenu, Pill, Priority, Spinner, statusColor, useApp, type MenuItem } from './ui.js'
 
@@ -76,8 +77,11 @@ function ColumnPicker({ table, defaults, onClose }: { table: string; defaults: r
   )
 }
 
+/** The tick box column, px. */
+const CHECK_WIDTH = 32
+
 export function IssueTable(p: {
-  table: string
+  table: TableId
   label: string
   list: ListState
   defaults: readonly string[]
@@ -91,8 +95,20 @@ export function IssueTable(p: {
   const [drag, setDrag] = useState<{ column: string; width: number } | null>(null)
   const columns = columnsOf(s, p.table, p.defaults)
   const width = (c: string) => (drag?.column === c ? drag.width : widthOf(s, p.table, c))
-  const total = columns.reduce((sum, c) => sum + width(c), 0)
+  const total = columns.reduce((sum, c) => sum + width(c), s.batchMode ? CHECK_WIDTH : 0)
   const startX = useRef(0)
+  const selected = new Set(app.selectedIn(p.table))
+  const locked = Boolean(s.batch.saving)
+  const all = p.list.rows.length > 0 && p.list.rows.every((r) => selected.has(r.key))
+  /** The last row ticked: Shift+click ticks everything from it. */
+  const lastTicked = useRef<string | null>(null)
+  const tick = (key: string, on: boolean, range: boolean) => {
+    const keys = p.list.rows.map((r) => r.key)
+    const from = range && lastTicked.current ? keys.indexOf(lastTicked.current) : -1
+    const to = keys.indexOf(key)
+    app.select(p.table, from < 0 ? [key] : keys.slice(Math.min(from, to), Math.max(from, to) + 1), on)
+    lastTicked.current = key
+  }
 
   const startResize = (e: PointerEvent, column: string) => {
     e.preventDefault()
@@ -128,6 +144,18 @@ export function IssueTable(p: {
     <div class="issue-table">
       <div class="table-toolbar">
         <span class="muted">{p.list.loading && !p.list.rows.length ? 'Loading…' : `${p.list.rows.length} of ${p.list.total}`}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="edit"
+          class="batch-toggle"
+          active={s.batchMode}
+          disabled={locked}
+          title={s.batchMode ? 'Hide the tick boxes' : 'Tick issues to update them together'}
+          onClick={() => app.toggleBatchMode()}
+        >
+          Batch edit
+        </Button>
         <Button size="sm" variant="ghost" icon="columns" active={picking} onClick={() => setPicking(!picking)}>
           {`Columns (${columns.length})`}
         </Button>
@@ -137,12 +165,28 @@ export function IssueTable(p: {
       <div class="table-scroll">
         <table class="table" style={{ width: `${total}px` }} aria-label={p.label}>
           <colgroup>
+            {s.batchMode ? <col key="check" style={{ width: `${CHECK_WIDTH}px` }} /> : null}
             {columns.map((c) => (
               <col key={c} style={{ width: `${width(c)}px` }} />
             ))}
           </colgroup>
           <thead>
             <tr>
+              {s.batchMode ? (
+                <th key="check" class="col-check">
+                  <input
+                    type="checkbox"
+                    aria-label="Select every loaded issue"
+                    title="Select every loaded issue"
+                    checked={all}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !all && selected.size > 0
+                    }}
+                    disabled={locked || !p.list.rows.length}
+                    onChange={() => app.select(p.table, p.list.rows.map((r) => r.key), !all)}
+                  />
+                </th>
+              ) : null}
               {columns.map((c) => {
                 const def = COLUMNS[c]!
                 const sorted = p.sort.column === c
@@ -175,7 +219,7 @@ export function IssueTable(p: {
               <tr
                 key={row.key}
                 tabIndex={0}
-                class="issue-row"
+                class={cx('issue-row', selected.has(row.key) && 'is-selected')}
                 onClick={() => app.openFromList(row.key)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') app.openFromList(row.key)
@@ -183,6 +227,20 @@ export function IssueTable(p: {
                 }}
                 onContextMenu={(e) => openMenu(e as unknown as MouseEvent, issueMenu(app, row.key, row.summary, row))}
               >
+                {/* The whole cell ticks, so a near miss does not open the issue. */}
+                {s.batchMode ? (
+                  <td
+                    key="check"
+                    class="col-check"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!locked) tick(row.key, !selected.has(row.key), e.shiftKey)
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && e.stopPropagation()}
+                  >
+                    <input type="checkbox" aria-label={`Select ${row.key}`} title="Shift+click selects a range" checked={selected.has(row.key)} disabled={locked} />
+                  </td>
+                ) : null}
                 {columns.map((c) => (
                   <td key={c} class={cx(`col-${c}`, COLUMNS[c]!.align === 'end' && 'align-end')} title={c === 'summary' ? row.summary : undefined}>
                     <Cell column={c} row={row} />
@@ -200,6 +258,7 @@ export function IssueTable(p: {
           {`Load more (${p.list.total - p.list.rows.length} left)`}
         </Button>
       ) : null}
+      <BatchBar table={p.table} />
     </div>
   )
 }

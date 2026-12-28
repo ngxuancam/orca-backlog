@@ -22,6 +22,8 @@ export const DEFAULT_FILTERS = {
     sort: { column: 'updated', direction: 'desc' },
     ...ADVANCED
 };
+const LIST_OF = { home: 'dashList', issues: 'issueList' };
+const NO_BATCH = { open: false, values: {}, projects: '', options: null, error: null, saving: null, failed: [] };
 const emptyList = { rows: [], total: 0, loading: false, error: null };
 /** What survives a reload: where the person was and how they set things up. */
 const PERSISTED = [
@@ -56,7 +58,15 @@ export function initialState() {
         filters: DEFAULT_FILTERS,
         advancedOpen: false,
         issueList: emptyList,
+        batchMode: false,
+        selection: { table: 'home', keys: [] },
+        batch: NO_BATCH,
         openKey: null,
+        openPr: null,
+        prDetail: { detail: null, error: null },
+        prFiles: { files: [], hasMore: false, loading: false, error: null },
+        prDraft: '',
+        prSending: false,
         trail: [],
         detail: { issue: null, error: null },
         notice: null,
@@ -82,6 +92,7 @@ export function initialState() {
         confirmClear: false,
         aiStatus: null,
         aiStatusReason: null,
+        update: null,
         aiOpening: false,
         aiChat: { threadId: null, title: null, turns: [] },
         aiHistory: null,
@@ -90,6 +101,9 @@ export function initialState() {
         aiDraft: '',
         aiAsking: null,
         aiLoading: null,
+        aiDeciding: null,
+        aiPrompts: null,
+        aiPromptForm: null,
         columns: {},
         widths: {},
         closedSections: [],
@@ -208,6 +222,40 @@ export function changesOf(from, form, part) {
         ...(files.length ? { files } : {})
     };
 }
+export const badDate = (d) => Boolean(d) && !/^\d{4}-\d{2}-\d{2}$/.test(d);
+export const badHours = (h) => Boolean(h.trim()) && !(Number(h) >= 0);
+/** Why a batch cannot be saved yet, or null. */
+export function batchProblem(v) {
+    if (badDate(v.startDate ?? '') || badDate(v.dueDate ?? ''))
+        return 'Dates must be yyyy-MM-dd.';
+    if (v.startDate && v.dueDate && v.startDate > v.dueDate)
+        return 'The start date is after the due date.';
+    if (badHours(v.estimatedHours ?? '') || badHours(v.actualHours ?? ''))
+        return 'Hours must be a number, 0 or more.';
+    return null;
+}
+/** The options every list has, in the first one's order. */
+export const inEvery = (lists) => (lists[0] ?? []).filter((o) => lists.every((list) => list.some((x) => x.value === o.value)));
+const BATCH_LABELS = {
+    statusId: 'Status',
+    resolutionId: 'Resolution',
+    assigneeId: 'Assignee',
+    startDate: 'Start date',
+    dueDate: 'Due date',
+    estimatedHours: 'Estimated hours',
+    actualHours: 'Actual hours'
+};
+/** One line per value a batch sets, with names instead of ids. */
+export function describeBatch(values, options) {
+    const lists = { statusId: options.statuses, resolutionId: options.resolutions, assigneeId: options.users };
+    return Object.keys(BATCH_LABELS)
+        .filter((name) => values[name] !== undefined)
+        .map((name) => {
+        const value = values[name];
+        return `${BATCH_LABELS[name]} → ${value ? (lists[name]?.find((o) => o.value === value)?.label ?? value) : '(cleared)'}`;
+    })
+        .join('\n');
+}
 export function columnsOf(state, table, defaults) {
     const chosen = state.columns[table] ?? defaults;
     return COLUMN_ORDER.filter((c) => c === 'key' || chosen.includes(c));
@@ -291,17 +339,18 @@ export class App {
         this.host = host;
         this.dialogs = dialogs;
     }
-    /** Members of a project, per project while the panel is open. */
-    #members = new Map();
-    membersOf(projectId) {
-        let members = this.#members.get(projectId);
-        if (!members) {
-            members = this.host.request('meta.get', { projectId: String(projectId) }).then((m) => m.users);
-            members.catch(() => this.#members.delete(projectId));
-            this.#members.set(projectId, members);
+    /** A project's statuses, members…, per project while the panel is open. */
+    #metas = new Map();
+    metaOf(projectId) {
+        let meta = this.#metas.get(projectId);
+        if (!meta) {
+            meta = this.host.request('meta.get', { projectId: String(projectId) });
+            meta.catch(() => this.#metas.delete(projectId));
+            this.#metas.set(projectId, meta);
         }
-        return members;
+        return meta;
     }
+    membersOf = (projectId) => this.metaOf(projectId).then((m) => m.users);
     /** Users' icons as `data:` URLs, fetched once each. */
     #icons = new Map();
     userIcon(userId) {
@@ -362,10 +411,21 @@ export class App {
         this.set({ session: next.session, accounts: next.accounts, orcaProject: next.orcaProject, authError: next.error ?? null });
         if (!next.session || next.session.accountId === before)
             return;
+        this.#metas.clear();
         if (before) {
             // Project, status and user ids belong to the old space.
             this.set((s) => ({
                 openKey: null,
+                openPr: null,
+                selection: { ...s.selection, keys: [] },
+                // A run still going ends by itself: its account is no longer the one in use.
+                batch: { ...NO_BATCH, saving: s.batch.saving },
+                aiStatus: null,
+                aiStatusReason: null,
+                aiChat: { threadId: null, title: null, turns: [] },
+                aiHistory: null,
+                aiPrompts: null,
+                aiPromptForm: null,
                 filters: { ...s.filters, projectId: 'all', assignee: 'me', status: 'notClosed', priorityId: 'all' },
                 screen: s.screen === 'issues' ? 'home' : s.screen
             }));
@@ -438,7 +498,7 @@ export class App {
     }
     // --- Navigation --------------------------------------------------------------------------------
     goTo(screen) {
-        this.set({ screen, openKey: null });
+        this.set({ screen, openKey: null, openPr: null });
     }
     goHome() {
         this.goTo('home');
@@ -449,7 +509,9 @@ export class App {
             void this.loadMcp();
     }
     refresh() {
-        const { screen, openKey } = this.state;
+        const { screen, openKey, openPr } = this.state;
+        if (openPr)
+            return void this.loadPullRequest(openPr);
         if (openKey)
             return void this.openIssue(openKey);
         if (screen === 'home') {
@@ -461,7 +523,7 @@ export class App {
             void this.loadIssues();
         else if (screen === 'settings')
             void this.loadSettings();
-        else if (screen === 'ai')
+        else if (screen === 'ai' && this.state.aiStatus === 'available')
             void this.loadAiHistory();
     }
     toggleSection(id) {
@@ -474,7 +536,11 @@ export class App {
         const seq = (this.#seqs.get(target) ?? 0) + 1;
         this.#seqs.set(target, seq);
         const previous = append ? this.state[target].rows : [];
-        this.set((s) => ({ [target]: { ...s[target], loading: true, error: null, ...(append ? {} : { rows: [] }) } }));
+        this.set((s) => ({
+            [target]: { ...s[target], loading: true, error: null, ...(append ? {} : { rows: [] }) },
+            // Other rows are coming: a tick must never stay on an issue out of sight.
+            ...(!append && LIST_OF[s.selection.table] === target ? { selection: { ...s.selection, keys: [] } } : {})
+        }));
         try {
             const page = await this.host.request('issues.list', {
                 ...filter,
@@ -541,6 +607,143 @@ export class App {
     openProject(projectId) {
         this.goTo('issues');
         this.setFilter({ projectId, keyword: '' });
+    }
+    // --- Selection and batch update ----------------------------------------------------------------
+    selectedIn = (table) => (this.state.selection.table === table ? this.state.selection.keys : []);
+    /** Ticks or unticks rows of one table; ticks in the other table go. */
+    select(table, keys, on) {
+        if (this.state.batch.saving)
+            return;
+        const now = this.selectedIn(table);
+        this.set({ selection: { table, keys: on ? [...new Set([...now, ...keys])] : now.filter((k) => !keys.includes(k)) } });
+    }
+    /** Off hides the tick boxes and unticks everything. */
+    toggleBatchMode() {
+        if (this.state.batch.saving)
+            return;
+        this.set((s) => ({
+            batchMode: !s.batchMode,
+            selection: { ...s.selection, keys: [] },
+            batch: NO_BATCH,
+            notice: s.notice?.place === 'batch' ? null : s.notice
+        }));
+    }
+    clearSelection() {
+        this.set((s) => ({ selection: { ...s.selection, keys: [] } }));
+    }
+    /** The ticked rows, in the list's order. */
+    selectedRows() {
+        const { table, keys } = this.state.selection;
+        return this.state[LIST_OF[table]].rows.filter((r) => keys.includes(r.key));
+    }
+    #setBatch(part) {
+        this.set((s) => ({ batch: { ...s.batch, ...part } }));
+    }
+    /** Opens the sheet and loads what every selected issue's project offers. */
+    async openBatch() {
+        if (this.state.batch.saving)
+            return this.#setBatch({ open: true });
+        const ids = [...new Set(this.selectedRows().flatMap((r) => (r.projectId ? [r.projectId] : [])))].sort((a, b) => a - b);
+        if (!ids.length)
+            return;
+        const projects = ids.join(',');
+        const { batch } = this.state;
+        // Ids belong to their projects: values typed for other projects go.
+        if (batch.projects === projects && batch.options)
+            return this.#setBatch({ open: true, failed: [], error: null });
+        this.set({ batch: { ...NO_BATCH, open: true, projects } });
+        const current = () => this.state.batch.projects === projects;
+        try {
+            const metas = await Promise.all(ids.map((id) => this.metaOf(id)));
+            if (!current())
+                return;
+            this.#setBatch({
+                options: {
+                    statuses: inEvery(metas.map((m) => m.statuses)),
+                    resolutions: metas[0].resolutions,
+                    users: inEvery(metas.map((m) => m.users))
+                }
+            });
+        }
+        catch (error) {
+            if (current())
+                this.#setBatch({ error: `Cannot load the statuses and members: ${message(error)}` });
+        }
+    }
+    closeBatch = () => this.#setBatch({ open: false });
+    /** `undefined`: leave the field as each issue has it. */
+    setBatchValue(name, value) {
+        const { [name]: _, ...rest } = this.state.batch.values;
+        this.#setBatch({ values: value === undefined ? rest : { ...rest, [name]: value } });
+    }
+    #batchStop = false;
+    /** Ends the run after the issue being updated. */
+    stopBatch() {
+        this.#batchStop = true;
+    }
+    /** One issue at a time, so progress shows, one failure stops no other, and Backlog's rate limit holds. */
+    async saveBatch() {
+        const { batch, session } = this.state;
+        const keys = this.selectedRows().map((r) => r.key);
+        const { values, options } = batch;
+        if (!session || !options || batch.saving || !keys.length || !Object.keys(values).length || batchProblem(values))
+            return;
+        const many = (n) => `${n} issue${n === 1 ? '' : 's'}`;
+        const yes = await this.dialogs.confirm({ title: `Update ${many(keys.length)}?`, message: describeBatch(values, options), yes: `Update ${many(keys.length)}` });
+        const accountId = session.accountId;
+        const sameAccount = () => this.state.session?.accountId === accountId;
+        if (!yes || !sameAccount() || this.state.batch.saving)
+            return;
+        this.#batchStop = false;
+        this.#setBatch({ saving: { done: 0, total: keys.length }, failed: [] });
+        const failed = [];
+        let updated = 0;
+        let unchanged = 0;
+        let tried = 0;
+        for (const key of keys) {
+            if (this.#batchStop || !sameAccount())
+                break;
+            try {
+                const { row, changed } = await this.host.request('issue.setValues', { accountId, key, values }, { timeoutMs: 60_000 });
+                if (changed)
+                    updated++;
+                else
+                    unchanged++;
+                if (sameAccount())
+                    this.#updated(row);
+            }
+            catch (error) {
+                failed.push({ key, error: message(error) });
+                // Over the rate limit every next one fails too: they stay ticked to run again.
+                if (/^Backlog 429/.test(message(error)))
+                    this.#batchStop = true;
+            }
+            tried++;
+            this.#setBatch({ saving: { done: tried, total: keys.length } });
+        }
+        const left = keys.length - tried;
+        if (!sameAccount()) {
+            this.#setBatch({ saving: null });
+            return this.say('batch', 'warning', `The account changed: updated ${many(updated)}, ${left + failed.length} not updated.`);
+        }
+        const complete = !left && !failed.length;
+        this.#setBatch({ saving: null, failed, ...(complete ? { open: false, values: {} } : {}) });
+        const parts = [
+            `Updated ${many(updated)}`,
+            unchanged ? `${unchanged} already had these values` : null,
+            failed.length ? `${failed.length} failed` : null,
+            left ? `${left} not tried` : null
+        ];
+        this.say('batch', complete ? 'success' : failed.length ? 'danger' : 'warning', `${parts.filter(Boolean).join(', ')}.`);
+    }
+    /** An updated issue's new row wherever it is listed, and its tick gone: what stays ticked is what is left to do. */
+    #updated(row) {
+        const patch = (list) => ({ ...list, rows: list.rows.map((r) => (r.key === row.key ? row : r)) });
+        this.set((s) => ({
+            dashList: patch(s.dashList),
+            issueList: patch(s.issueList),
+            selection: { ...s.selection, keys: s.selection.keys.filter((k) => k !== row.key) }
+        }));
     }
     // --- Columns -----------------------------------------------------------------------------------
     toggleColumn(table, defaults, column, on) {
@@ -631,9 +834,82 @@ export class App {
             this.say(place, 'danger', message(error));
         }
     }
+    // --- Pull request detail -----------------------------------------------------------------------
+    openPullRequest(pr) {
+        this.set({ openPr: pr, prDraft: '', notice: null });
+        void this.loadPullRequest(pr);
+    }
+    /** Back to the issue or the screen it was opened from. */
+    closePullRequest() {
+        this.set({ openPr: null, prDraft: '', notice: null });
+    }
+    openIssueOfPr(key) {
+        if (this.state.openKey === key)
+            return this.closePullRequest();
+        this.followIssue(key);
+    }
+    #prLoad = 0;
+    async loadPullRequest(pr) {
+        const load = ++this.#prLoad;
+        const same = this.state.prDetail.detail?.key === pr.key;
+        this.set({
+            // Reloading keeps what is on screen until the answer comes.
+            prDetail: { detail: same ? this.state.prDetail.detail : null, error: null },
+            prFiles: { files: [], hasMore: false, loading: false, error: null }
+        });
+        void this.checkConflicts([pr]);
+        void this.loadPrFiles();
+        try {
+            const detail = await this.host.request('pullRequest.get', { key: pr.key }, { timeoutMs: 60_000 });
+            if (load === this.#prLoad)
+                this.set({ prDetail: { detail, error: null } });
+        }
+        catch (error) {
+            if (load === this.#prLoad)
+                this.set({ prDetail: { detail: null, error: message(error) } });
+        }
+    }
+    /** The next page of changed files. */
+    async loadPrFiles() {
+        const pr = this.state.openPr;
+        const before = this.state.prFiles;
+        if (!pr || before.loading)
+            return;
+        const load = this.#prLoad;
+        this.set({ prFiles: { ...before, loading: true, error: null } });
+        try {
+            const page = await this.host.request('pullRequest.files', { key: pr.key, offset: before.files.length }, { timeoutMs: 60_000 });
+            if (load === this.#prLoad)
+                this.set({ prFiles: { files: [...before.files, ...page.files], hasMore: page.hasMore, loading: false, error: null } });
+        }
+        catch (error) {
+            if (load === this.#prLoad)
+                this.set({ prFiles: { ...before, loading: false, error: message(error) } });
+        }
+    }
+    async commentOnPr() {
+        const { openPr: pr, prDraft, prSending } = this.state;
+        if (!pr || prSending || !prDraft.trim())
+            return;
+        this.set({ prSending: true });
+        try {
+            const detail = await this.host.request('pullRequest.comment', { key: pr.key, content: prDraft.trim() }, { timeoutMs: 60_000 });
+            if (this.state.openPr?.key !== pr.key)
+                return;
+            this.set({ prDetail: { detail, error: null }, prDraft: '' });
+            this.say('prComment', 'success', 'Comment added.');
+        }
+        catch (error) {
+            if (this.state.openPr?.key === pr.key)
+                this.say('prComment', 'danger', message(error));
+        }
+        finally {
+            this.set({ prSending: false });
+        }
+    }
     // --- Issue detail ------------------------------------------------------------------------------
     async openIssue(key) {
-        this.set({ openKey: key, detail: { issue: null, error: null }, notice: null });
+        this.set({ openKey: key, openPr: null, detail: { issue: null, error: null }, notice: null });
         try {
             const issue = await this.host.request('issue.get', { key }, { timeoutMs: 120_000 });
             if (this.state.openKey === key) {
@@ -815,15 +1091,23 @@ export class App {
         const id = `${key}#${attachmentId}`;
         let url = this.#images.get(id);
         if (!url) {
-            url = this.host
-                .request('attachment.data', { key, attachmentId }, { timeoutMs: 60_000 })
-                .then(({ mime, data }) => `data:${mime};base64,${data}`);
+            url = this.#imageData(key, attachmentId);
             // A failure may be passing (a timeout): let the next view try again.
             url.catch(() => this.#images.delete(id));
             this.#images.set(id, url);
             // Keep the cache bounded: the oldest images go first.
             if (this.#images.size > 60)
                 this.#images.delete(this.#images.keys().next().value);
+        }
+        return url;
+    }
+    /** A large image comes in parts, whose base64 joins as it is. */
+    async #imageData(key, attachmentId) {
+        let url = '';
+        for (let offset = 0; offset !== null;) {
+            const part = await this.host.request('attachment.data', { key, attachmentId, offset }, { timeoutMs: 60_000 });
+            url = (url || `data:${part.mime};base64,`) + part.data;
+            offset = part.next;
         }
         return url;
     }
@@ -939,7 +1223,14 @@ export class App {
     // --- Quick assign ------------------------------------------------------------------------------
     /** After an assignment: the lists and the open issue show it. */
     #afterAssign(key) {
-        const { screen, openKey } = this.state;
+        const { screen, openKey, openPr } = this.state;
+        if (openPr) {
+            void this.loadPullRequest(openPr);
+            // The issue under it stays as it was until it is shown again.
+            if (!openKey && screen === 'home')
+                void this.loadMyPrs();
+            return;
+        }
         if (openKey && (!key || openKey === key))
             void this.openIssue(openKey);
         if (screen === 'home') {
@@ -1229,14 +1520,59 @@ export class App {
     async mapProject(projectId, accountId) {
         this.set({ settings: await this.host.request('settings.map', { projectId, accountId }) });
     }
+    // --- A newer release ---------------------------------------------------------------------------
+    async loadUpdate() {
+        const found = await this.host.request('update.get').catch(() => null);
+        if (found)
+            this.set({ update: found.newer ?? null });
+    }
+    /** The release notes in Orca's browser, else the computer's. */
+    async openUpdate() {
+        const url = this.state.update?.url;
+        try {
+            await this.host.request('update.open', undefined, { timeoutMs: 90_000 });
+        }
+        catch {
+            if (url)
+                await this.host.openExternal(url).catch(() => undefined);
+        }
+    }
     // --- Backlog AI --------------------------------------------------------------------------------
     async loadAiStatus(recheck = false) {
         try {
             const { state, reason } = await this.host.request('ai.status', { recheck }, { timeoutMs: 60_000 });
-            this.set({ aiStatus: state, aiStatusReason: reason ?? null });
+            this.#setAiStatus(state, reason);
         }
         catch (error) {
-            this.set({ aiStatus: 'unknown', aiStatusReason: message(error) });
+            this.#setAiStatus('unknown', message(error));
+        }
+    }
+    /** Keeps the status; when the chat becomes usable with its screen open, its chats load. */
+    #setAiStatus(state, reason) {
+        const before = this.state.aiStatus;
+        this.set({ aiStatus: state, aiStatusReason: reason ?? null });
+        if (state === 'available' && before !== 'available' && this.state.screen === 'ai')
+            void this.loadAiHistory();
+    }
+    #aiWatching = false;
+    /** Looks whether the person has signed in on the web since; asked on a timer by the sign-in step. */
+    async watchAi() {
+        // Not told yet: the first check is still running.
+        if (this.#aiWatching || !this.state.aiStatus || this.state.aiStatus === 'available')
+            return;
+        this.#aiWatching = true;
+        const space = this.state.session?.space;
+        try {
+            const { state } = await this.host.request('ai.status', { watch: true }, { timeoutMs: 60_000 });
+            // Only good news: a look that found nothing new leaves the screen as it is.
+            if (state === 'available' && this.state.session?.space === space)
+                this.#setAiStatus(state);
+        }
+        catch {
+            // The next look tells.
+        }
+        finally {
+            this.#aiWatching = false;
         }
     }
     openAi() {
@@ -1247,8 +1583,6 @@ export class App {
     /** After signing in (or a failed check): asks again, and loads the chats once it is there. */
     async checkAiAgain() {
         await this.loadAiStatus(true);
-        if (this.state.aiStatus === 'available' && this.state.screen === 'ai')
-            void this.loadAiHistory();
     }
     /** A failure from the chat; "log in" turns the screen into the sign-in step. */
     #aiFailed(error) {
@@ -1289,7 +1623,7 @@ export class App {
     }
     async askAi() {
         const question = this.state.aiDraft.trim();
-        if (!question || this.state.aiAsking)
+        if (!question || this.state.aiAsking || this.state.aiDeciding)
             return;
         const { threadId } = this.state.aiChat;
         this.set({ aiAsking: question, aiDraft: '' });
@@ -1310,6 +1644,87 @@ export class App {
         }
         finally {
             this.set({ aiAsking: null });
+        }
+    }
+    /**
+     * Says yes or no to a change the assistant proposed. Yes makes it in Backlog, as the person; a
+     * deletion asks once more. The rest of the assistant's answer joins the turn.
+     */
+    async decideAi(approval, approved) {
+        if (this.state.aiDeciding || this.state.aiAsking)
+            return;
+        if (approved && /^(delete|remove)-/.test(approval.tool)) {
+            const yes = await this.dialogs.confirm({ title: `Let Backlog AI ${toolLabel(approval.tool)}?`, message: 'It is done in Backlog at once, as you.', yes: 'Approve', danger: true });
+            if (!yes || this.state.aiDeciding)
+                return;
+        }
+        const { toolCallId, tool } = approval;
+        this.set({ aiDeciding: toolCallId, notice: null });
+        const settle = (next) => this.set((s) => ({
+            aiChat: { ...s.aiChat, turns: s.aiChat.turns.map((t) => (t.answer.approvals.some((a) => a.toolCallId === toolCallId) ? next(t) : t)) }
+        }));
+        try {
+            const rest = await this.host.request('ai.decide', { toolCallId, approved }, { timeoutMs: 120_000 });
+            settle((t) => ({
+                ...t,
+                decided: [...(t.decided ?? []), { tool, approved, failed: rest.failed }],
+                answer: {
+                    ...t.answer,
+                    text: [t.answer.text, rest.text].filter((x) => x.trim()).join('\n\n'),
+                    tools: [...new Set([...t.answer.tools, ...rest.tools])],
+                    approvals: [...t.answer.approvals.filter((a) => a.toolCallId !== toolCallId && !rest.approvals.some((r) => r.toolCallId === a.toolCallId)), ...rest.approvals]
+                }
+            }));
+        }
+        catch (error) {
+            const text = message(error);
+            // Signed out: it still waits. Otherwise it is over here, and Backlog tells what came of it.
+            if (!/^Log in to /.test(text))
+                settle((t) => ({ ...t, answer: { ...t.answer, approvals: t.answer.approvals.map((a) => (a.toolCallId === toolCallId ? { ...a, runId: null } : a)) } }));
+            this.#aiFailed(error);
+        }
+        finally {
+            this.set({ aiDeciding: null });
+        }
+    }
+    // --- Saved prompts (Backlog AI's own list) ---
+    async loadAiPrompts() {
+        // An extra: without it the chat works as before, so a failure stays quiet.
+        const prompts = await this.host.request('ai.prompts', undefined, { timeoutMs: 60_000 }).catch(() => null);
+        if (prompts?.items)
+            this.set({ aiPrompts: prompts });
+    }
+    editAiPrompt(prompt) {
+        this.set({ aiPromptForm: { id: prompt?.id ?? null, title: prompt?.title ?? '', body: prompt?.body ?? this.state.aiDraft.trim(), saving: false, error: null } });
+    }
+    async saveAiPrompt() {
+        const form = this.state.aiPromptForm;
+        if (!form || form.saving || !form.body.trim())
+            return;
+        this.set({ aiPromptForm: { ...form, saving: true, error: null } });
+        try {
+            const { id, title, body } = form;
+            this.set({ aiPrompts: await this.host.request('ai.prompt.save', { id, title, body }, { timeoutMs: 60_000 }), aiPromptForm: null });
+        }
+        catch (error) {
+            this.set({ aiPromptForm: { ...form, saving: false, error: message(error) } });
+        }
+    }
+    async deleteAiPrompt(prompt) {
+        const name = prompt.title || prompt.body;
+        const ok = await this.dialogs.confirm({
+            title: 'Delete this prompt?',
+            message: `${name.slice(0, 120)}${prompt.scheduled ? ' (its schedule stops too)' : ''}. It goes from Backlog on the web as well.`,
+            yes: 'Delete',
+            danger: true
+        });
+        if (!ok)
+            return;
+        try {
+            this.set({ aiPrompts: await this.host.request('ai.prompt.delete', { id: prompt.id }, { timeoutMs: 60_000 }) });
+        }
+        catch (error) {
+            this.#aiFailed(error);
         }
     }
     /** A new chat that starts with `question` (Summarize on an issue). */
