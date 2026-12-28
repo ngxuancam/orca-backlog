@@ -309,6 +309,11 @@ in `LICENSES.txt`). To look at it with mock data only, run `node scripts/preview
 `http://localhost:5179/web/preview.html#home` (or `#issues`, `#detail`, `#ai`, `#settings`,
 `#signedOut`; add `&dark`).
 
+Every pull request runs the same checks on GitHub (`.github/workflows/ci.yml`): types, tests,
+`orca plugin check`, known vulnerabilities, and that `dist/` is what the sources and the locked
+libraries build. A Dependabot update of preact, marked or dompurify fails the last one until
+`npm ci && npm run build:web` is run on its branch and `dist/` committed.
+
 To release, run `npm run set-version X.Y.Z` (it sets the manifest, `package.json` and the README
 badge), merge, then push a `vX.Y.Z` tag: a workflow attaches the archives and checksums to the GitHub release, and the
 [Orca plugin directory](https://orca.dev/plugins/ngxuancam/orca-backlog) lists the new version.

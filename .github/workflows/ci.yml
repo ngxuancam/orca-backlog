@@ -1,0 +1,94 @@
+# Checks every pull request, and main after a merge. `dist/` is committed (Orca installs without a
+# build step), so it is rebuilt here and must come out the same: a Dependabot update changes only
+# package.json and the lockfile, and would otherwise leave the old library in the plugin.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Orca runs plugin workers on Node.js 24.
+  NODE_VERSION: 24
+
+jobs:
+  plugin:
+    name: Build, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Orca's server build carries the `orca plugin` commands. To move to a newer Orca, take the
+      # checksum from orca-server-sha256sums.txt in its release.
+      ORCA_VERSION: 1.4.324
+      ORCA_SHA256: d7fd0b130f3731cd451f0a308643bd5bbc0cc6eb8107d7c18a18f0240bfec140
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Orca's CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o orca.tar.gz "https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION/orca-server-linux-x64.tar.gz"
+          echo "$ORCA_SHA256  orca.tar.gz" | sha256sum -c -
+          tar xzf orca.tar.gz
+          mkdir -p bin
+          ln -s "$PWD/orca-server-$ORCA_VERSION-linux-x64/bin/orca-ide" bin/orca
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Write Orca's typings
+        run: orca plugin types .
+
+      - name: Check that dist/ is up to date
+        run: |
+          npm run build:web
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "::error::dist/ does not match the sources or the locked libraries. Run 'npm ci && npm run build:web' and commit dist/."
+            exit 1
+          fi
+
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: npm test
+
+      - name: Plugin check
+        if: ${{ !cancelled() }}
+        run: npm run check
+
+  security:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm ci --ignore-scripts
+      - name: Known vulnerabilities
+        run: npm audit
+      - name: Registry signatures
+        if: ${{ !cancelled() }}
+        run: npm audit signatures
