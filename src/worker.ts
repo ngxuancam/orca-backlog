@@ -26,8 +26,11 @@ import { backlogMarkdown } from './inline'
 import { cliLauncher, installedAgents, installedSkills, MAX_CLI_PROMPT, worktreeSelector, type LaunchTarget } from './orcaCli'
 import type {
   Account,
+  AiApproval,
+  AiPrompts,
   AccountSettings,
   AuthState,
+  BatchValues,
   CertificateSettings,
   DueFilter,
   FoundCredential,
@@ -40,6 +43,7 @@ import type {
   IssueRun,
   LinkedIssue,
   PullRequest,
+  PullRequestDetail,
   ConflictCheck,
   Meta,
   Option,
@@ -66,6 +70,12 @@ import {
   toTurns,
   usagePath,
   type AiStatus,
+  decideExpression,
+  onSignIn,
+  promptsExpression,
+  toPrompts,
+  type AiResult,
+  stillLoading,
   type Fetched
 } from './backlogAi'
 import { capMarkdown } from './inline'
@@ -128,6 +138,10 @@ type PullRequestEntity = {
   assignee?: Named | null
   issue?: { id: number; issueKey?: string } | null
   updated: string
+  created?: string
+  description?: string | null
+  /** Files of its description and of its comments. */
+  attachments?: (Named & { size: number })[]
 }
 type Repository = Named & { httpUrl?: string; sshUrl?: string }
 type Comment = { id: number; content: string | null; createdUser: Named; created: string }
@@ -303,6 +317,10 @@ ${c.apiKey}`).digest('hex').slice(0, 12)
     const ws = workspaces.find((w) => w.id === context.workspaceId)
     return ws?.projectId ? { value: ws.projectId, label: ws.project ?? ws.name } : null
   }
+
+  /** The id of the workspace the person has in view. */
+  const workspaceInView = async (): Promise<string | undefined> =>
+    (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? undefined
 
   /** Switches to the focused project's account and answers what the panel shows. */
   async function state(error?: string): Promise<AuthState> {
@@ -531,8 +549,20 @@ ${urls.join(' ')}`
     return run.catch((e): ConflictCheck => ({ state: 'unknown', reason: `git: ${(e as Error).message}` }))
   }
 
-  const downloadAttachment = async (key: string, id: number) =>
-    (await request(await creds(), `/issues/${encodeURIComponent(key)}/attachments/${id}`)).arrayBuffer()
+  /**
+   * An attachment of an issue (`APP-1`) or of a pull request (`PullRequest.key`, all digits, so the
+   * two never clash). A pull request's files include those of its comments.
+   */
+  async function attachmentOf(key: string, id: number) {
+    const pr = /^\d+-\d+$/.test(key) ? knownPr(key) : null
+    const owner = pr
+      ? { path: pr.path, projectId: pr.info.projectId, label: pr.info.label, attachments: (await get<PullRequestEntity>(pr.path)).attachments ?? [] }
+      : await issue(key).then((i) => ({ path: `/issues/${encodeURIComponent(i.issueKey)}`, projectId: i.projectId, label: i.issueKey, attachments: i.attachments }))
+    const file = owner.attachments.find((a) => a.id === id)
+    if (!file) throw new Error(`${owner.label} has no attachment ${id}`)
+    const path = `${owner.path}/attachments/${id}`
+    return { file, path, projectId: owner.projectId, label: owner.label, download: async () => (await request(await creds(), path)).arrayBuffer() }
+  }
 
   // --- Auth -----------------------------------------------------------------------------------
 
@@ -786,7 +816,22 @@ ${urls.join(' ')}`
     }
     newer = latest && installed && isNewer(latest.version, installed) ? latest : null
     await showUpdate(newer, installed)
+    orca.panels.post('update.changed', { newer })
   }
+
+  /** The release notes, in the workspace in view (else Orca's active one). */
+  async function openRelease(): Promise<void> {
+    const url = newer?.url ?? `https://github.com/${REPOSITORY}/releases/latest`
+    const ws = await focusedLocalWorkspace().catch(() => null)
+    await cliLauncher.openBrowserTab(url, ws ? { id: ws.id, path: ws.path } : undefined)
+  }
+
+  /** What the last check found, without asking GitHub: the panel's Update button. */
+  orca.panels.handle('update.get', () => ({ newer }))
+  orca.panels.handle('update.open', async () => {
+    await openRelease()
+    return { opened: true as const }
+  })
 
   // Hidden until a check finds a newer release; the first check waits for Orca to settle.
   void showUpdate(null, '')
@@ -803,8 +848,7 @@ ${urls.join(' ')}`
   })
 
   orca.commands.register(UPDATE_COMMAND, async () => {
-    const url = newer?.url ?? `https://github.com/${REPOSITORY}/releases/latest`
-    await cliLauncher.openBrowserTab(url)
+    await openRelease()
     return newer ? `Backlog Tasks v${newer.version}: the release notes are open in Orca's browser.` : 'Backlog Tasks is up to date.'
   })
 
@@ -820,42 +864,85 @@ ${urls.join(' ')}`
   }
 
   /**
-   * A new tab on the space: in Orca's active workspace, else (none is active, as on a fresh Orca)
-   * the focused one, else any; says why when none takes it.
+   * A new tab on the space: in the workspace in view, else the CLI's active one (for the worker
+   * that is its own folder, often the home one), else any; says why when none takes it.
    */
   async function openSpaceTab(url: string, focus = false): Promise<string> {
-    let first: unknown
-    try {
-      return await cliLauncher.createBrowserTab(url, focus)
-    } catch (error) {
-      first = error
-    }
-    const focused = await orca.host.call('workspace.readContext').catch(() => null)
+    const here = await workspaceInView()
     const { workspaces } = await orca.host.call('workspace.list').catch(() => ({ workspaces: [] as { id: string; path?: string }[] }))
-    const ordered = [...workspaces].sort((a, b) => Number(b.id === focused?.workspaceId) - Number(a.id === focused?.workspaceId))
-    for (const ws of ordered.slice(0, 5)) {
+    const selector = (ws: { id: string; path?: string }) => worktreeSelector(ws.id, ws.path)
+    const seen = workspaces.filter((w) => w.id === here)
+    const others = workspaces.filter((w) => w.id !== here).slice(0, 5)
+    let first: unknown
+    for (const worktree of [...seen.map(selector), undefined, ...others.map(selector)]) {
       try {
-        return await cliLauncher.createBrowserTab(url, focus, worktreeSelector(ws.id, ws.path))
-      } catch {
-        // The next one.
+        return await cliLauncher.createBrowserTab(url, focus, worktree)
+      } catch (error) {
+        first ??= error
       }
     }
     throw first instanceof Error ? first : new Error(String(first))
   }
 
-  /** A loaded tab of the space; one is opened (not shown) when there is none. */
-  async function spaceTab(space: string): Promise<string> {
-    const tabs = await cliLauncher.browserTabs()
-    const open = tabs.find((t) => onSpace(t.url, space) && !t.loadError)
-    if (open) return open.browserPageId
-    const page = await openSpaceTab(`https://${space}/dashboard`)
+  // The tab opened for each space: signed out, it lands on Nulab's sign-in, off the space's host.
+  // Kept in storage, since Orca restores its tabs after a restart.
+  const aiTabKey = (space: string) => `aiTab:${space}`
+
+  type SpaceTab = { page: string; signIn: boolean; worktreeId?: string }
+
+  /**
+   * The space's tab: one on the space (in the workspace `here` first), else the one opened for it,
+   * waiting on the sign-in page.
+   */
+  async function findSpaceTab(space: string, here?: string): Promise<SpaceTab | null> {
+    const tabs = (await cliLauncher.browserTabs()).filter((t) => !t.loadError)
+    const onIt = tabs.filter((t) => onSpace(t.url, space))
+    const open = onIt.find((t) => here && t.worktreeId === here) ?? onIt[0]
+    if (open) return { page: open.browserPageId, signIn: false, worktreeId: open.worktreeId }
+    const kept = await orca.storage.get(aiTabKey(space))
+    const waiting = tabs.find((t) => t.browserPageId === kept && onSignIn(t.url))
+    return waiting ? { page: waiting.browserPageId, signIn: true, worktreeId: waiting.worktreeId } : null
+  }
+
+  async function newSpaceTab(space: string, focus = false): Promise<string> {
+    const page = await openSpaceTab(`https://${space}/dashboard`, focus)
+    await orca.storage.set(aiTabKey(space), page)
+    return page
+  }
+
+  // One look at a time per space, so two requests at once do not open two tabs.
+  const finding = new Map<string, Promise<string>>()
+
+  /**
+   * A loaded tab of the space; one is opened (not shown) when there is none. `retry`: a tab waiting
+   * on the sign-in page loads the space again, in case the sign-in was done in another tab.
+   */
+  function spaceTab(space: string, retry = false): Promise<string> {
+    const running = finding.get(space)
+    if (running) return running
+    const next = readySpaceTab(space, retry).finally(() => finding.delete(space))
+    finding.set(space, next)
+    return next
+  }
+
+  async function readySpaceTab(space: string, retry: boolean): Promise<string> {
+    const found = await findSpaceTab(space)
+    if (found) {
+      if (found.signIn && retry) await cliLauncher.loadInTab(found.page, `https://${space}/dashboard`)
+      return found.page
+    }
+    const page = await newSpaceTab(space)
+    await waitLoaded(page)
+    return page
+  }
+
+  async function waitLoaded(page: string): Promise<void> {
     // Wait for it to load (and to land on the login page, when the browser is not signed in).
     for (let i = 0; i < 40; i++) {
       const tab = (await cliLauncher.browserTabs()).find((t) => t.browserPageId === page)
-      if (tab?.loaded) break
+      if (tab?.loaded) return
       await new Promise((r) => setTimeout(r, 500))
     }
-    return page
   }
 
   orca.panels.handle('ai.ask', async ({ question, threadId }) => {
@@ -878,20 +965,112 @@ ${urls.join(' ')}`
         throw new Error(failureMessage(r, space))
       }
     )
-    return { threadId: result.threadId, text: capMarkdown(result.text), tools: result.tools, approval: result.approval }
+    keepApprovals(space, result.approvals)
+    return { threadId: result.threadId, text: capMarkdown(result.text), tools: result.tools, approvals: result.approvals }
   })
+
+  // Changes the assistant proposed, by tool call: only what the panel was shown can be decided.
+  const proposed = new Map<string, { space: string; approval: AiApproval }>()
+  function keepApprovals(space: string, approvals: AiApproval[]): void {
+    for (const approval of approvals) if (approval.runId) proposed.set(approval.toolCallId, { space, approval })
+  }
+
+  orca.panels.handle('ai.decide', async ({ toolCallId, approved }) => {
+    const { space } = await creds()
+    const known = proposed.get(toolCallId)
+    if (!known || known.space !== space || !known.approval.runId) throw new Error('This change is not known here any more. Open the chat again, or decide it in Backlog.')
+    const { tool, args, runId } = known.approval
+    // Taken at once, so a second press cannot send it twice.
+    proposed.delete(toolCallId)
+    const action = approved ? 'approve-tool-call' : 'decline-tool-call'
+    const result = await audit.track(
+      inSpace({
+        action: approved ? 'Approved a Backlog AI change' : 'Declined a Backlog AI change',
+        api: `POST /ai/agents/ai-assistant/${action} (web chat, in Orca's browser)`,
+        target: tool,
+        details: excerpt(JSON.stringify(args))
+      }),
+      async () => {
+        let page: string
+        try {
+          page = await spaceTab(space)
+        } catch (error) {
+          // Nothing was sent.
+          proposed.set(toolCallId, known)
+          throw error
+        }
+        let r: AiResult
+        try {
+          r = readResult(await cliLauncher.evalInTab(page, decideExpression({ runId, toolCallId }, approved)))
+        } catch (error) {
+          throw new Error(`No answer came back (${(error as Error).message}). ${approved ? 'The change may have been made: look' : 'Look'} in Backlog before trying again.`)
+        }
+        if (!r.ok) {
+          // Refused before the run went on: it still waits.
+          if (r.reason === 'login') proposed.set(toolCallId, known)
+          throw new Error(failureMessage(r, space))
+        }
+        if (approved && r.failed) throw Object.assign(new Error(r.failed), { answer: r })
+        return r
+      }
+    ).catch((error: Error & { answer?: Extract<AiResult, { ok: true }> }) => {
+      // The change failed in Backlog: logged as failed, and the assistant's words still show.
+      if (error.answer) return error.answer
+      throw error
+    })
+    keepApprovals(space, result.approvals)
+    return { threadId: result.threadId, text: capMarkdown(result.text), tools: result.tools, approvals: result.approvals, failed: result.failed }
+  })
+
+  /** Runs a prompts request and answers the list it ends with. */
+  async function promptsAfter(change?: Parameters<typeof promptsExpression>[0]): Promise<AiPrompts> {
+    const { space } = await creds()
+    const [changed, list] = readFetched(await cliLauncher.evalInTab(await spaceTab(space), promptsExpression(change), 30_000), 2)
+    const bad = [changed!, list!].find((f) => f.status < 200 || f.status >= 300)
+    if (bad?.status === 401) throw new Error(failureMessage({ ok: false, reason: 'login' }, space))
+    if (bad) {
+      const why = (bad.json as { message?: unknown } | null)?.message
+      throw new Error(`${change ? 'Backlog did not take the change to your prompts' : 'Cannot read your saved prompts'} (${typeof why === 'string' && why ? why : `HTTP ${bad.status || 'error'}`}).`)
+    }
+    return toPrompts(list!)
+  }
+
+  orca.panels.handle('ai.prompts', () => promptsAfter())
+  orca.panels.handle('ai.prompt.save', async ({ id, title, body }) => {
+    if (!body.trim()) throw new Error('Type the prompt first.')
+    return audit.track(
+      inSpace({ action: id ? 'Edited a Backlog AI prompt' : 'Saved a Backlog AI prompt', api: `${id ? 'PATCH' : 'POST'} /ai/user-prompts (web chat, in Orca's browser)`, target: title.trim() || excerpt(body) }),
+      () => promptsAfter({ id, title: title.trim(), body: body.trim() })
+    )
+  })
+  orca.panels.handle('ai.prompt.delete', ({ id }) =>
+    audit.track(inSpace({ action: 'Deleted a Backlog AI prompt', api: "DELETE /ai/user-prompts (web chat, in Orca's browser)", target: id }), () => promptsAfter({ delete: id }))
+  )
 
   const AI_STATUS_TTL = 24 * 60 * 60 * 1000
 
-  orca.panels.handle('ai.status', async ({ recheck }) => {
+  /** What the page says, once it has loaded. */
+  async function readPage(page: string): Promise<unknown> {
+    let read = await cliLauncher.evalInTab(page, STATUS_EXPRESSION, 20_000)
+    for (let i = 0; i < 10 && stillLoading(read); i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      read = await cliLauncher.evalInTab(page, STATUS_EXPRESSION, 20_000)
+    }
+    return read
+  }
+
+  orca.panels.handle('ai.status', async ({ recheck, watch }) => {
     const { space } = await creds()
+    // Asked every few seconds while the panel waits for a sign-in: never opens or reloads a tab.
+    const watched = watch ? await findSpaceTab(space) : null
+    if (watch && (!watched || watched.signIn)) return { state: 'signedOut' as const }
     const key = `aiStatus:${space}`
     const saved = (await orca.storage.get(key)) as { state: AiStatus; at: number } | null
-    if (!recheck && saved && Date.now() - saved.at < AI_STATUS_TTL) return { state: saved.state }
+    if (!recheck && !watch && saved?.state === 'available' && Date.now() - saved.at < AI_STATUS_TTL) return { state: saved.state }
     let state: AiStatus
     let reason: string | undefined
     try {
-      const read = await cliLauncher.evalInTab(await spaceTab(space), STATUS_EXPRESSION, 20_000)
+      const read = await readPage(watched?.page ?? (await spaceTab(space, recheck)))
       state = readStatus(read)
       if (state === 'unknown') reason = `the page of ${space} answered ${JSON.stringify(read)?.slice(0, 120) ?? 'nothing'}`
     } catch (error) {
@@ -899,20 +1078,22 @@ ${urls.join(' ')}`
       reason = (error as Error).message || String(error)
     }
     // Signed out or unreadable says nothing about the plan: keep what was known.
-    if (state === 'available' || state === 'unavailable') await orca.storage.set(key, { state, at: Date.now() })
-    else if (saved && state === 'unknown') return { state: saved.state }
+    // Only a yes is kept: a no is looked at again, so one mistaken for it never lasts.
+    if (state === 'available') await orca.storage.set(key, { state, at: Date.now() })
+    else if (state === 'unavailable') await orca.storage.delete(key)
+    else if (saved?.state === 'available' && state === 'unknown') return { state: saved.state }
     return reason ? { state, reason } : { state }
   })
 
-  /** GETs under the chat's `/ai` in the space's tab; a signed-out answer brings the tab forward. */
+  /**
+   * GETs under the chat's `/ai` in the space's tab. Signed out, the panel shows its sign-in step; the
+   * tab is not brought forward, since the panel also asks on its own.
+   */
   async function aiGet(paths: string[]): Promise<Fetched[]> {
     const { space } = await creds()
     const page = await spaceTab(space)
     const fetched = readFetched(await cliLauncher.evalInTab(page, getExpression(paths), 30_000), paths.length)
-    if (fetched.some((f) => f.status === 401)) {
-      await cliLauncher.showBrowserTab(page).catch(() => undefined)
-      throw new Error(failureMessage({ ok: false, reason: 'login' }, space))
-    }
+    if (fetched.some((f) => f.status === 401)) throw new Error(failureMessage({ ok: false, reason: 'login' }, space))
     return fetched
   }
 
@@ -926,6 +1107,8 @@ ${urls.join(' ')}`
     const [messages] = await aiGet([messagesPath(threadId)])
     if (messages!.status !== 200) throw new Error(`Cannot read this chat (HTTP ${messages!.status || 'error'}).`)
     const { turns, more } = toTurns(messages!)
+    const { space } = await creds()
+    for (const t of turns) keepApprovals(space, t.answer.approvals)
     return { turns: turns.map((t) => ({ ...t, answer: { ...t.answer, text: capMarkdown(t.answer.text) } })), more }
   })
 
@@ -936,13 +1119,24 @@ ${urls.join(' ')}`
 
   orca.panels.handle('ai.open', async ({ threadId }) => {
     const { space } = await creds()
-    const open = (await cliLauncher.browserTabs()).find((t) => onSpace(t.url, space) && !t.loadError)
-    if (!open) {
+    const here = await workspaceInView()
+    const open = await findSpaceTab(space, here)
+    // Orca brings a tab forward only inside its own workspace: one in another would not be seen.
+    const inView = open && (!here || !open.worktreeId || open.worktreeId === here)
+    if (!open || !inView) {
       // A new tab shows at once (to sign in there), not once it has loaded.
-      await openSpaceTab(`https://${space}/dashboard`, true)
+      const made = await newSpaceTab(space, true)
+      if (open?.signIn) await cliLauncher.closeBrowserTab(open.page).catch(() => undefined)
+      if (!threadId || !open || open.signIn) return { opened: true as const }
+      await waitLoaded(made)
+      open.page = made
+    }
+    const { page } = open
+    if (open.signIn) {
+      // As it is: the person may be halfway through signing in.
+      await cliLauncher.showBrowserTab(page)
       return { opened: true as const }
     }
-    const page = open.browserPageId
     // The web chat reopens on the thread kept in this session key, then the widget opens.
     const thread = JSON.stringify({ open: true, threadId: threadId ?? undefined })
     await cliLauncher
@@ -1046,6 +1240,21 @@ ${urls.join(' ')}`
     return detailOf(key)
   })
 
+  orca.panels.handle('issue.setValues', async ({ accountId, key, values }) => {
+    const c = await creds()
+    if (current?.session.accountId !== accountId) throw new Error('The Backlog account changed: nothing more was updated.')
+    const path = `/issues/${encodeURIComponent(key)}`
+    const before = await api<Issue>(c, path)
+    const changes = differing(fieldsOf(before), values)
+    if (!Object.keys(changes).length) return { row: toRow(before), changed: false }
+    const form = changeForm(changes)
+    const after = await audit.track(
+      { action: 'Updated issue (batch)', api: `PATCH /api/v2${path}`, target: key, details: describeChanges(changes), space: c.space },
+      () => send<Issue>(c, { method: 'PATCH', form }, path)
+    )
+    return { row: toRow(after), changed: true }
+  })
+
   async function detailOf(key: string): Promise<IssueDetail> {
     const [i, comments] = await Promise.all([
       issue(key),
@@ -1126,30 +1335,40 @@ ${urls.join(' ')}`
   const MAX_INLINE_BYTES = 8 << 20
   const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon' }
 
-  orca.panels.handle('attachment.data', async ({ key, attachmentId }) => {
-    const i = await issue(key)
-    const file = i.attachments.find((a) => a.id === attachmentId)
-    if (!file) throw new Error(`${key} has no attachment ${attachmentId}`)
+  /** Bytes in one answer: a multiple of 3, so the parts' base64 joins, and under 1 MiB encoded. */
+  const IMAGE_PART = 720_000
+  /** Images being handed over in parts, so each is downloaded once; the oldest is dropped first. */
+  const partial = new Map<string, { mime: string; bytes: Buffer }>()
+
+  orca.panels.handle('attachment.data', async ({ key, attachmentId, offset = 0 }) => {
+    const id = `${current?.creds.space} ${key}#${attachmentId}`
+    const image = (offset ? partial.get(id) : undefined) ?? (await inlineImage(key, attachmentId))
+    const end = offset + IMAGE_PART
+    const next = end < image.bytes.length ? end : null
+    partial.delete(id)
+    if (next !== null) partial.set(id, image)
+    if (partial.size > 6) partial.delete(partial.keys().next().value!)
+    return { mime: image.mime, data: image.bytes.subarray(offset, end).toString('base64'), next }
+  })
+
+  async function inlineImage(key: string, attachmentId: number) {
+    const { file, download } = await attachmentOf(key, attachmentId)
     const mime = IMAGE_MIME[file.name.split('.').pop()?.toLowerCase() ?? '']
     // SVG is left out on purpose: it can carry script.
     if (!mime) throw new Error(`${file.name} is not an image the panel shows inline`)
     if (file.size > MAX_INLINE_BYTES) throw new Error(`${file.name} is over 8 MB: open it instead`)
-    const bytes = await downloadAttachment(i.issueKey, file.id)
-    return { mime, data: Buffer.from(bytes).toString('base64') }
-  })
+    return { mime, bytes: Buffer.from(await download()) }
+  }
 
   orca.panels.handle('attachment.open', async ({ key, attachmentId }) => {
-    const i = await issue(key)
-    const file = i.attachments.find((a) => a.id === attachmentId)
-    if (!file) throw new Error(`${key} has no attachment ${attachmentId}`)
+    const { file, path: source, projectId, label, download } = await attachmentOf(key, attachmentId)
     const name = safeName(file.name, `attachment-${file.id}`)
-    const download = () => downloadAttachment(i.issueKey, file.id)
     const saved = (path: string) =>
       audit.track(
         inSpace({
           action: 'Saved attachment',
-          api: `GET /api/v2/issues/${i.issueKey}/attachments/${file.id} → file`,
-          target: i.issueKey,
+          api: `GET /api/v2${source} → file`,
+          target: label,
           details: path
         }),
         () => saveOnce(path, download, file.size)
@@ -1160,7 +1379,7 @@ ${urls.join(' ')}`
       if (ws) {
         const { dir, writeGitignore } = previewFolder(ws.path)
         if (writeGitignore) await selfIgnoringFolder(dir)
-        const path = join(dir, safeName(i.issueKey), name)
+        const path = join(dir, safeName(label), name)
         await saved(path)
         await rememberPreviewFolder(dir)
         await orca.host.call('editor.open', { workspaceId: ws.id, path: relative(ws.path, path).replace(/\\/g, '/') })
@@ -1168,8 +1387,8 @@ ${urls.join(' ')}`
       }
     }
 
-    const project = (await projects()).find((p) => p.id === i.projectId)
-    const path = join(downloadsFolder(project?.name ?? String(i.projectId)), name)
+    const project = (await projects()).find((p) => p.id === projectId)
+    const path = join(downloadsFolder(project?.name ?? String(projectId)), name)
     await saved(path)
     if (attachmentKind(name) === 'file') {
       revealInFolder(path)
@@ -1197,10 +1416,60 @@ ${urls.join(' ')}`
     return icons.get(userId)!
   })
 
-  orca.panels.handle('pullRequest.assign', async ({ key, assigneeId }) => {
+  /** A pull request the panel was given, with its API path. */
+  function knownPr(key: string) {
     const info = prInfo.get(key)
     if (!info) throw new Error('Reload the list: this pull request is not known yet.')
-    const path = `/projects/${info.projectId}/git/repositories/${info.repoId}/pullRequests/${info.number}`
+    return { info, path: `/projects/${info.projectId}/git/repositories/${info.repoId}/pullRequests/${info.number}` }
+  }
+
+  const PR_COMMENTS = 100
+  async function prDetail(key: string): Promise<PullRequestDetail> {
+    const { info, path } = knownPr(key)
+    const project = (await projects()).find((p) => p.id === info.projectId)
+    const repo = project && (await reposOf(project)).find((r) => r.id === info.repoId)
+    if (!project || !repo) throw new Error('Its repository is not among your projects any more.')
+    const [pr, comments] = await Promise.all([get<PullRequestEntity>(path), get<Comment[]>(`${path}/comments`, { order: 'desc', count: PR_COMMENTS })])
+    const attachments = pr.attachments ?? []
+    return {
+      ...toPullRequest(project, repo, pr),
+      description: backlogMarkdown(pr.description ?? '', attachments),
+      created: Date.parse(pr.created ?? pr.updated),
+      comments: comments
+        .filter((c) => c.content?.trim())
+        .reverse()
+        .map((c) => ({ id: c.id, author: c.createdUser.name, authorId: c.createdUser.id, content: backlogMarkdown(c.content!, attachments), created: Date.parse(c.created) })),
+      moreComments: comments.length === PR_COMMENTS
+    }
+  }
+
+  orca.panels.handle('pullRequest.get', ({ key }) => prDetail(key))
+
+  /** A patch longer than this is left to Backlog's own page. */
+  const MAX_PATCH = 400_000
+  orca.panels.handle('pullRequest.files', async ({ key, offset }) => {
+    const page = await get<{ files: { path: string; changeType: string; patch?: string }[]; hasMore: boolean }>(`${knownPr(key).path}/diff`, { offset, count: 20 })
+    return {
+      files: page.files.map((f) => {
+        const tooLarge = (f.patch?.length ?? 0) > MAX_PATCH
+        return { path: f.path, changeType: f.changeType, patch: tooLarge ? null : (f.patch ?? null), tooLarge }
+      }),
+      hasMore: page.hasMore
+    }
+  })
+
+  orca.panels.handle('pullRequest.comment', async ({ key, content }) => {
+    if (!content.trim()) throw new Error('Type a comment first.')
+    const { info, path } = knownPr(key)
+    await audit.track(
+      inSpace({ action: 'Commented on pull request', api: `POST /api/v2${path}/comments`, target: info.label, details: `"${excerpt(content)}"` }),
+      async () => send(await creds(), { method: 'POST', form: { content } }, `${path}/comments`)
+    )
+    return prDetail(key)
+  })
+
+  orca.panels.handle('pullRequest.assign', async ({ key, assigneeId }) => {
+    const { info, path } = knownPr(key)
     await audit.track(
       inSpace({ action: 'Assigned pull request', api: `PATCH /api/v2${path}`, target: info.label, details: assigneeId === null ? 'assignee → (none)' : `assignee → ${assigneeId}` }),
       async () => send(await creds(), { method: 'PATCH', form: { assigneeId: assigneeId === null ? '' : assigneeId } }, path)
@@ -1478,6 +1747,22 @@ export function changeForm(changes: IssueChanges): Query {
     form[field] = field in names && value ? Number(value) : field === 'description' ? (raw as string) : value
   }
   return form
+}
+
+const BATCH_FIELDS = ['statusId', 'resolutionId', 'assigneeId', 'startDate', 'dueDate', 'estimatedHours', 'actualHours'] as const satisfies readonly (keyof BatchValues)[]
+
+/** The batch values an issue does not have yet: Backlog refuses an update that changes nothing. */
+export function differing(now: IssueFields, values: BatchValues): BatchValues {
+  const out: BatchValues = {}
+  for (const field of BATCH_FIELDS) {
+    const value = values[field]?.trim()
+    if (value === undefined) continue
+    const isHours = field === 'estimatedHours' || field === 'actualHours'
+    // "3.0" and "3" are the same hours.
+    const same = isHours && value && now[field] ? Number(value) === Number(now[field]) : value === now[field]
+    if (!same) out[field] = value
+  }
+  return out
 }
 
 /** Only web pages leave the plugin: anything else is refused. */

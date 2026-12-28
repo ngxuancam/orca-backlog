@@ -46,7 +46,9 @@ const row = (key: string, summary: string, statusId: number, priority: string, d
   version: '',
   resolution: '',
   estimatedHours: 3,
-  actualHours: null
+  actualHours: null,
+  projectId: key.startsWith('MOB') ? 11 : key.startsWith('DS') ? 12 : 10,
+  assigneeId: 1
 })
 const rows: IssueRow[] = [
   row('SHOP-142', 'Apple Pay button misaligned on checkout', 2, 'High', '2026-12-02', 1),

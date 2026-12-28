@@ -3,16 +3,13 @@
 // comments; "Comment / Update" opens a sheet from the bottom. Right-click anything for its actions.
 import { Fragment, h } from './vendor/preact.js';
 import { useState } from './vendor/hooks.js';
-import { ago, changesOf, size } from './app.js';
+import { ago, badDate, badHours, changesOf, size } from './app.js';
 import { Icon } from './icons.js';
 import { Markdown } from './markdown.js';
 import { linkMenu, PrRow, TopBar } from './screens.js';
 import { issueMenu, issueUrl } from './table.js';
 import { Button, Avatar, Callout, cx, Empty, IconButton, Input, MoreButton, Notice, openMenu, Pill, Priority, Section, Select, Sheet, Spinner, statusColor, Textarea, useApp } from './ui.js';
 const NO_SKILL = 'none';
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const badDate = (d) => Boolean(d) && !DATE.test(d);
-const badHours = (h) => Boolean(h.trim()) && !(Number(h) >= 0);
 /** A file the browser handed over (paste or drop), as base64 for the worker. */
 async function readFile(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -104,7 +101,7 @@ function IssueCard({ issue }) {
                 h("div", { class: "muted small" },
                     "Created ",
                     longDate(issue.created)))),
-        editing ? (h(EditText, { issue: issue })) : issue.description.trim() ? (h(Markdown, { text: issue.description, issueKey: issue.key, place: "description", class: "issue-description" })) : (h(Empty, { icon: "file" }, "No description.")),
+        editing ? (h(EditText, { issue: issue })) : issue.description.trim() ? (h(Markdown, { text: issue.description, source: issue.key, place: "description", class: "issue-description" })) : (h(Empty, { icon: "file" }, "No description.")),
         h(Notice, { place: "description" }),
         propsOpen ? h(Properties, { issue: issue }) : null,
         h("button", { type: "button", class: "props-toggle", "aria-label": propsOpen ? 'Hide properties' : 'Show properties', title: propsOpen ? 'Hide properties' : 'Show properties', onClick: () => app.toggleSection('properties') },
@@ -262,7 +259,7 @@ function Comments({ issue }) {
                         h("span", { class: "comment-author" }, c.author),
                         h("span", { class: "muted small comment-date" }, longDate(c.created))),
                     h(MoreButton, { label: "More for this comment", items: () => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }] })),
-                h(Markdown, { text: c.content, issueKey: issue.key, place: "comments" }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
+                h(Markdown, { text: c.content, source: issue.key, place: "comments" }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
         h(Notice, { place: "comments" })));
 }
 /** Backlog's tab strip under the card (Attachments, Subtasking…), with the rest this panel adds. */

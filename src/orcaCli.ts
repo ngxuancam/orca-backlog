@@ -118,7 +118,7 @@ async function openBrowserTab(url: string, workspace?: { id: string; path?: stri
 }
 
 /** A tab of Orca's browser, as `orca tab list` gives it. */
-export type BrowserTab = { browserPageId: string; url: string; loaded?: boolean; loadError?: unknown }
+export type BrowserTab = { browserPageId: string; url: string; loaded?: boolean; loadError?: unknown; worktreeId?: string }
 
 /** Every tab of Orca's browser, in all workspaces. */
 async function browserTabs(): Promise<BrowserTab[]> {
@@ -137,6 +137,15 @@ async function showBrowserTab(page: string): Promise<void> {
   await orcaJson(['tab', 'switch', '--page', page, '--focus'])
 }
 
+async function closeBrowserTab(page: string): Promise<void> {
+  await orcaJson(['tab', 'close', '--page', page])
+}
+
+/** Loads a URL in a tab, without bringing it forward. */
+async function loadInTab(page: string, url: string): Promise<void> {
+  await orcaJson(['goto', '--page', page, '--url', url], 60_000)
+}
+
 /** Runs a JavaScript expression in a tab's page and answers what it resolves to. */
 async function evalInTab(page: string, expression: string, timeout = 115_000): Promise<unknown> {
   const { result } = await orcaJson<{ result: unknown }>(['eval', '--page', page, '--expression', expression], timeout)
@@ -144,4 +153,4 @@ async function evalInTab(page: string, expression: string, timeout = 115_000): P
 }
 
 /** What the worker launches with; tests swap it to keep the real CLI out. */
-export const cliLauncher = { launchWithPrompt, openBrowserTab, browserTabs, createBrowserTab, showBrowserTab, evalInTab }
+export const cliLauncher = { launchWithPrompt, openBrowserTab, browserTabs, createBrowserTab, showBrowserTab, closeBrowserTab, loadInTab, evalInTab }

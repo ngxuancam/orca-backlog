@@ -3,10 +3,12 @@
 // bottom, and the view kept at the newest message.
 import { Fragment, h } from './vendor/preact.js'
 import { useEffect, useRef, useState } from './vendor/hooks.js'
+import type { AiApproval, AiPrompt } from '../protocol.js'
 import { ago, toolLabel, type AiTurn } from './app.js'
 import { Icon } from './icons.js'
 import { Markdown } from './markdown.js'
-import { Button, Callout, cx, Empty, IconButton, Notice, openMenu, Spinner, Textarea, useApp } from './ui.js'
+import { UpdateButton } from './screens.js'
+import { Badge, Button, Callout, cx, Empty, IconButton, Input, MoreButton, Notice, openMenu, Spinner, Textarea, useApp } from './ui.js'
 
 function CreditNotice() {
   const [s] = useApp()
@@ -36,19 +38,51 @@ function AiSignIn() {
       setChecking(false)
     }
   }
+  // Signing in happens in a browser tab: look every few seconds, and at once on coming back here.
+  useEffect(() => {
+    const look = () => {
+      if (!document.hidden) void app.watchAi()
+    }
+    const timer = setInterval(look, 5000)
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', look)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [])
+  if (!s.aiStatus) {
+    return (
+      <div class="ai-signin">
+        <Spinner label="Checking Backlog AI" />
+      </div>
+    )
+  }
   return (
     <div class="ai-signin">
       <Icon name="bot" size={28} />
-      <h2>{s.aiStatus === 'unavailable' ? 'Backlog AI is not turned on here' : 'Check Backlog AI'}</h2>
+      <h2>{s.aiStatus === 'unavailable' ? 'Backlog AI does not seem to be on here' : 'Sign in to use Backlog AI'}</h2>
       {s.aiStatus === 'unavailable' ? (
         <p class="muted">
-          {space} does not offer Backlog AI to you yet: it needs the Premium plan or higher, turned on by a space administrator.
+          {space} answered that you cannot use Backlog AI: it needs the Premium plan or higher, turned on by a space
+          administrator. If it works for you on the web, press Check again.
         </p>
       ) : (
-        <p class="muted">
-          Backlog AI uses your Backlog web login in Orca's browser, not the API key. Open the browser, sign in to {space}, then
-          check again.
-        </p>
+        <>
+          <p class="muted">Backlog AI has no API key access, so it needs its own sign-in, besides the API key you already added.</p>
+          <ol class="ai-signin-steps">
+            <li>
+              Press <strong>Open browser</strong>: {space} opens in a tab of Orca's browser.
+            </li>
+            <li>Sign in there with your Nulab account.</li>
+            <li>Come back here: the chat opens by itself in a few seconds.</li>
+          </ol>
+          <p class="muted small">
+            Being signed in in Chrome, Edge or another browser does not count. When the login runs out, this step shows again. The
+            plugin never sees your password.
+          </p>
+        </>
       )}
       <div class="row wrap center">
         <Button variant="primary" icon="external" disabled={s.aiOpening} onClick={() => void app.openAiOnWeb()}>
@@ -109,13 +143,129 @@ function History() {
   )
 }
 
+/** `issueTypeId` → `Issue type id`. */
+const argLabel = (name: string) => {
+  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** A change the assistant wants to make: everything it would send, then yes or no. */
+function Approval({ approval }: { approval: AiApproval }) {
+  const [s, app] = useApp()
+  const args = Object.entries(approval.args).filter(([, v]) => v !== null && v !== undefined && v !== '')
+  const sending = s.aiDeciding === approval.toolCallId
+  const busy = !!s.aiDeciding || !!s.aiAsking
+  return (
+    <div class="ai-approval" role="group" aria-label={`Proposed change: ${toolLabel(approval.tool)}`}>
+      <div class="ai-approval-title">
+        <Icon name="warning" />
+        <strong>Backlog AI wants to {toolLabel(approval.tool)}</strong>
+      </div>
+      {args.length ? (
+        <dl class="ai-approval-args">
+          {args.map(([name, value]) => (
+            <Fragment key={name}>
+              <dt>{argLabel(name)}</dt>
+              <dd>{typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : (
+        <p class="muted small">Backlog gave no details of this change.</p>
+      )}
+      {approval.runId ? (
+        <div class="row wrap">
+          <Button variant="primary" icon="check" disabled={busy} onClick={() => void app.decideAi(approval, true)}>
+            {sending ? 'Sending…' : 'Approve'}
+          </Button>
+          <Button icon="close" disabled={busy} onClick={() => void app.decideAi(approval, false)}>
+            Decline
+          </Button>
+          <span class="muted small">Nothing changes in Backlog until you approve; it is then done as you.</span>
+        </div>
+      ) : (
+        <div class="row wrap">
+          <Button icon="external" onClick={() => void app.openAiOnWeb()}>
+            Look in Backlog
+          </Button>
+          <span class="muted small">This one can only be checked or decided on the web.</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Backlog AI's saved prompts, the same list as on the web: press one to put it in the box. */
+function Prompts() {
+  const [s, app] = useApp()
+  useEffect(() => void app.loadAiPrompts(), [])
+  const prompts = s.aiPrompts
+  const form = s.aiPromptForm
+  if (!prompts) return null
+  const { limits, items } = prompts
+  if (form) {
+    const title = form.title.trim().length
+    const body = form.body.trim().length
+    return (
+      <div class="ai-prompt-form">
+        <Input label="Title (optional)" value={form.title} onInput={(v) => app.set({ aiPromptForm: { ...form, title: v } })} invalid={title > limits.title} />
+        <Textarea label="Prompt" rows={3} maxRows={10} autoFocus value={form.body} onInput={(v) => app.set({ aiPromptForm: { ...form, body: v } })} onSubmit={() => void app.saveAiPrompt()} />
+        <span class="muted small">
+          {title > limits.title ? `The title can have ${limits.title} characters.` : `${body} / ${limits.body}`}
+        </span>
+        {form.error ? <Callout tone="danger">{form.error}</Callout> : null}
+        <div class="row wrap">
+          <Button variant="primary" disabled={form.saving || !body || body > limits.body || title > limits.title} onClick={() => void app.saveAiPrompt()}>
+            {form.saving ? 'Saving…' : 'Save'}
+          </Button>
+          <Button disabled={form.saving} onClick={() => app.set({ aiPromptForm: null })}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  const menu = (p: AiPrompt) => [
+    { label: 'Edit', icon: 'edit' as const, onSelect: () => app.editAiPrompt(p) },
+    { label: 'Delete', icon: 'trash' as const, danger: true, onSelect: () => void app.deleteAiPrompt(p) }
+  ]
+  return (
+    <div class="ai-prompts">
+      {items.length ? <span class="muted small">Your saved prompts</span> : null}
+      {items.map((p) => (
+        <div key={p.id} class="ai-prompt">
+          <button type="button" class="ai-prompt-use" title={p.body} onClick={() => app.set({ aiDraft: p.body })}>
+            {p.title || p.body}
+          </button>
+          {p.scheduled ? <Badge>Scheduled</Badge> : null}
+          <MoreButton label={`More for ${p.title || 'this prompt'}`} items={() => menu(p)} />
+        </div>
+      ))}
+      {items.length < limits.count ? (
+        <Button size="sm" variant="ghost" icon="plus" onClick={() => app.editAiPrompt()}>
+          Save a prompt you use often
+        </Button>
+      ) : (
+        <span class="muted small">Backlog keeps {limits.count} prompts at most.</span>
+      )}
+    </div>
+  )
+}
+
 function Answer({ turn }: { turn: AiTurn }) {
   const [, app] = useApp()
   const { answer } = turn
   return (
     <div class="ai-answer">
-      {answer.text.trim() ? <Markdown text={answer.text} place="ai" /> : <Empty icon="bot">No answer text.</Empty>}
-      {answer.approval ? <Callout tone="warning">{`It wants to ${toolLabel(answer.approval)}. Approve or decline that in Backlog (Open in Backlog).`}</Callout> : null}
+      {answer.text.trim() ? <Markdown text={answer.text} place="ai" /> : answer.approvals.length || turn.decided ? null : <Empty icon="bot">No answer text.</Empty>}
+      {(turn.decided ?? []).map((d, i) => (
+        <Callout key={i} tone={d.failed ? 'danger' : d.approved ? 'success' : 'neutral'}>
+          {d.failed ? `Could not ${toolLabel(d.tool)}: ${d.failed}` : `${d.approved ? 'Approved' : 'Declined'}: ${toolLabel(d.tool)}`}
+        </Callout>
+      ))}
+      {answer.approvals.map((a) => (
+        <Approval key={a.toolCallId} approval={a} />
+      ))}
       <div class="ai-answer-foot">
         <IconButton icon="copy" label="Copy the answer" disabled={!answer.text.trim()} onClick={() => void app.copyText('ai', answer.text, 'Copied the answer')} />
         {answer.tools.length ? <span class="muted small">Looked at: {answer.tools.map(toolLabel).join(', ')}</span> : null}
@@ -140,6 +290,7 @@ export function AiView() {
             {title}
           </h1>
           <div class="topbar-actions">
+            <UpdateButton />
             {s.aiStatus === 'available' ? (
               <>
                 <IconButton icon="history" label="Chat history" active={s.aiShowHistory} class="history-toggle" onClick={() => app.set({ aiShowHistory: !s.aiShowHistory })} />
@@ -173,6 +324,7 @@ export function AiView() {
                     </Button>
                   ))}
                 </div>
+                <Prompts />
               </div>
             )}
             {s.aiLoading
@@ -211,7 +363,7 @@ export function AiView() {
                 onInput={(aiDraft) => app.set({ aiDraft })}
                 onSubmit={() => void app.askAi()}
               />
-              <Button variant="primary" icon="send" disabled={!!s.aiAsking || !!s.aiLoading || !s.aiDraft.trim()} onClick={() => void app.askAi()}>
+              <Button variant="primary" icon="send" disabled={!!s.aiAsking || !!s.aiLoading || !!s.aiDeciding || !s.aiDraft.trim()} onClick={() => void app.askAi()}>
                 Send
               </Button>
             </div>

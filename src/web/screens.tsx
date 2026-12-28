@@ -3,6 +3,7 @@ import { h } from './vendor/preact.js'
 import type { ComponentChildren } from './vendor/preact.js'
 import type { ConflictCheck, Option, PullRequest, Session, Subtasking } from '../protocol.js'
 import { advancedCount, ADVANCED, DUE_TABS, SUBTASKING, type App, type Place } from './app.js'
+import { BatchSheet } from './batch.js'
 import { Icon } from './icons.js'
 import { IssueTable } from './table.js'
 import {
@@ -31,6 +32,17 @@ export const withAll = (label: string, options: readonly Option[]): Option[] => 
 
 // --- Top bar -------------------------------------------------------------------------------------
 
+/** Always in the top bar while a newer release is out; opens its notes. */
+export function UpdateButton() {
+  const [s, app] = useApp()
+  if (!s.update) return null
+  return (
+    <Button size="sm" variant="primary" icon="download" title={`Backlog Tasks v${s.update.version} is out. Press to see what is new.`} onClick={() => void app.openUpdate()}>
+      Update
+    </Button>
+  )
+}
+
 export function TopBar({ title, back, children }: { title: string; back?: () => void; children?: ComponentChildren }) {
   const [s, app] = useApp()
   return (
@@ -41,6 +53,7 @@ export function TopBar({ title, back, children }: { title: string; back?: () => 
           {title}
         </h1>
         <div class="topbar-actions">
+          <UpdateButton />
           {children}
           {s.screen !== 'ai' ? <IconButton icon="bot" label="Backlog AI" onClick={() => app.openAi()} /> : null}
           <IconButton icon="refresh" label="Refresh" onClick={() => app.refresh()} />
@@ -100,7 +113,7 @@ export function linkMenu(app: App, place: Place, url: string, extra: MenuItem[] 
   ]
 }
 
-/** One pull request: a click opens it; right-click or ⋯ for more; a red Conflict when git finds one. */
+/** One pull request: a click opens its details here; right-click or ⋯ for more; a red Conflict when git finds one. */
 export function PrRow({ pr, place, check, showProject }: { pr: PullRequest; place: Place; check?: ConflictCheck | 'checking'; showProject?: boolean }) {
   const [, app] = useApp()
   const items = () =>
@@ -111,7 +124,7 @@ export function PrRow({ pr, place, check, showProject }: { pr: PullRequest; plac
   const conflict = check && check !== 'checking' && check.state === 'conflict' ? check : null
   return (
     <div class="link-row" onContextMenu={(e) => openMenu(e as unknown as MouseEvent, items())}>
-      <button type="button" class="link-main" onClick={() => void app.openLink(place, pr.url)} title={pr.url}>
+      <button type="button" class="link-main" onClick={() => app.openPullRequest(pr)} title={`#${pr.number} ${pr.summary}`}>
         <Icon name="pr" />
         <span class="link-text">
           <span class="link-title">
@@ -248,6 +261,7 @@ export function HomeView({ me }: { me: Session }) {
         </Section>
         <Notice place="issues" />
       </div>
+      <BatchSheet />
     </div>
   )
 }
@@ -352,6 +366,7 @@ export function IssuesView({ me }: { me: Session }) {
         />
         <Notice place="issues" />
       </div>
+      <BatchSheet />
     </div>
   )
 }
