@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "backlog-tasks",
   "name": "Backlog Tasks (Unofficial)",
-  "version": "0.3.20",
-  "description": "Unofficial community plugin, not made or endorsed by Nulab. Nulab Backlog in Orca: your issues, filters, details with linked issues and pull requests, attachments, and one-click hand-off to an agent with a skill.",
+  "version": "0.3.21",
+  "description": "Unofficial community plugin, not made or endorsed by Nulab. Nulab Backlog in Orca: your issues and filters, batch edit, issue details, pull requests with diffs and comments, Backlog AI, and one-click hand-off to an agent with a skill.",
   "author": {
     "name": "ngxuancam",
     "url": "https://nguyenxuancam.com"
@@ -23,14 +23,24 @@
       "caption": "Your dashboard, like Backlog"
     },
     {
+      "path": "assets/store/batch.png",
+      "alt": "Batch edit with four issues ticked and the sheet that sets status, assignee, dates and hours, in dark and light",
+      "caption": "Update many issues at once"
+    },
+    {
       "path": "assets/store/detail.png",
       "alt": "An issue laid out like Backlog, with an inline image and its properties, in dark and light",
       "caption": "Everything about an issue"
     },
     {
+      "path": "assets/store/pull-request.png",
+      "alt": "A pull request with its description, changed files with a diff, and comments, in dark and light",
+      "caption": "Pull requests, in the panel"
+    },
+    {
       "path": "assets/store/ai.png",
-      "alt": "The Backlog AI chat answering a question about open bugs, in dark and light",
-      "caption": "Backlog AI, in the panel"
+      "alt": "Backlog AI proposing a new issue with Approve and Decline buttons, in dark and light",
+      "caption": "Backlog AI asks before it changes"
     },
     {
       "path": "assets/store/settings.png",

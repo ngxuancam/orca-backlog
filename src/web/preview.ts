@@ -42,7 +42,7 @@ const extra: Record<string, (input: never) => unknown> = {
   }),
   'ai.decide': (input: { approved: boolean }) => ({ ...answer(input.approved ? 'Added **SHOP-151**.' : 'All right, nothing was added.'), failed: null }),
   'ai.ask': (input: { question: string }) => new Promise((resolve) => setTimeout(() => resolve({
-    ...answer(`You asked: *${input.question}*. This is the preview, so the answer is made up.`),
+    ...answer(flags.includes('approval') ? 'I can add this issue to **Acme Shop**. Please check it first.' : `You asked: *${input.question}*. This is the preview, so the answer is made up.`),
     // `&approval`: the answer proposes a change.
     approvals: flags.includes('approval') ? [{ toolCallId: 'c1', runId: 'r1', tool: 'add-issue-tool', args: { projectKey: 'SHOP', summary: 'Apple Pay button is off on iPad', description: 'Seen on iPad Safari.\nExpected: aligned with the card form.', priorityId: 3 } }] : []
   }), 1200)),
@@ -159,7 +159,7 @@ const stored: Record<string, unknown> = {
     detail: { screen: 'home', openKey: 'SHOP-142' },
     ai: { screen: 'ai', openKey: null },
     // Accounts, the audit log and the account per Orca project in view.
-    settings: { screen: 'settings', openKey: null, closedSections: ['settings.add', 'settings.connection'] },
+    settings: { screen: 'settings', openKey: null, closedSections: ['settings.add', 'settings.notify', 'settings.mcp', 'settings.connection'] },
     signedOut: {}
   }[screen]
 }
