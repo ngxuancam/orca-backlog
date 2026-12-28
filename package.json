@@ -11,13 +11,13 @@
     "build:web": "node scripts/build-web.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "dompurify": "3.2.6",
-    "marked": "15.0.12",
-    "preact": "10.27.2",
-    "typescript": "^7.0.2"
+    "@types/node": "^24.19.5",
+    "dompurify": "3.5.2",
+    "marked": "18.3.0",
+    "preact": "10.27.3",
+    "typescript": "^7.1.2"
   },
-  "version": "0.3.21",
+  "version": "0.3.22",
   "license": "MIT",
   "repository": "github:ngxuancam/orca-backlog"
 }

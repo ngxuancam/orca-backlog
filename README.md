@@ -7,7 +7,7 @@ Find the ticket, read it, and hand it to an agent without leaving your workspace
 
 <sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
 
-[![Version](https://img.shields.io/badge/version-v0.3.21-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.22-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
