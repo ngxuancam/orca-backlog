@@ -7,7 +7,7 @@ Find the ticket, read it, and hand it to an agent without leaving your workspace
 
 <sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
 
-[![Version](https://img.shields.io/badge/version-v0.3.20-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.21-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -51,11 +51,23 @@ light and dark themes, and starts an agent on the ticket in one click.
   subtasking, attached and shared — the same fields as Backlog's Advanced Search.
 - Sortable columns and paging as you scroll. Filters share one row on a wide panel and wrap when
   it's narrow, and they're remembered.
-- **Update many issues at once**: turn on **Batch edit** here or in My Issues, tick them
-  (Shift+click for a range), press **Set values**, and set status, resolution, assignee, estimated
-  and actual hours, start and due dates together. Fields you leave alone keep each issue's own
-  value; issues that fail stay ticked, with the reason.
 - Teammates who share a display name show their login, so you pick the right one.
+
+### ☑️ Update many issues at once
+
+<table>
+  <tr><th>Dark</th><th>Light</th></tr>
+  <tr>
+    <td><img src="assets/batch-dark.png" alt="Batch edit: four issues ticked, and the sheet that sets status, resolution, assignee, dates and hours on all of them, dark theme" width="400"></td>
+    <td><img src="assets/batch-light.png" alt="Batch edit: four issues ticked, and the sheet that sets status, resolution, assignee, dates and hours on all of them, light theme" width="400"></td>
+  </tr>
+</table>
+
+- Turn on **Batch edit** above any issue list (My Issues or the search) and tick the issues;
+  Shift+click ticks a range. The checkboxes are there only while it is on.
+- **Set values** sets status, resolution, assignee, estimated and actual hours, start and due
+  dates together, after a yes. Fields you leave alone keep each issue's own value.
+- Issues that fail stay ticked, with the reason, so you can try them again.
 
 ### 📄 Everything about an issue
 
@@ -79,6 +91,21 @@ light and dark themes, and starts an agent on the ticket in one click.
 - **Attachments**: images and videos open in Orca's preview; anything else is saved to
   `~/Downloads/orca-backlog-<project>/` and its folder opens.
 
+### 🔀 Pull requests
+
+<table>
+  <tr><th>Dark</th><th>Light</th></tr>
+  <tr>
+    <td><img src="assets/pull-request-dark.png" alt="A pull request in the panel: branches, description, changed files with a diff, and comments, dark theme" width="400"></td>
+    <td><img src="assets/pull-request-light.png" alt="A pull request in the panel: branches, description, changed files with a diff, and comments, light theme" width="400"></td>
+  </tr>
+</table>
+
+- Press a pull request, on the dashboard or in an issue, to read it in the panel: branches,
+  description, whether it **merges cleanly**, and the issue it belongs to.
+- **Changed files** with their diffs, and the comments with their images; write yours there.
+- Merging stays in Backlog.
+
 ### ✨ Backlog AI
 
 <table>
@@ -95,6 +122,15 @@ light and dark themes, and starts an agent on the ticket in one click.
 - **It can make changes, once you approve them**: when it proposes one (adding or updating an
   issue…), the chat shows exactly what it would send, with **Approve** and **Decline**. Nothing
   changes in Backlog before that; deletions ask twice, and each decision is in the audit log.
+
+  <table>
+    <tr><th>Dark</th><th>Light</th></tr>
+    <tr>
+      <td><img src="assets/ai-approval-dark.png" alt="Backlog AI proposing a new issue, with Approve and Decline, dark theme" width="400"></td>
+      <td><img src="assets/ai-approval-light.png" alt="Backlog AI proposing a new issue, with Approve and Decline, light theme" width="400"></td>
+    </tr>
+  </table>
+
 - **Saved prompts**: the same list as in Backlog's own chat; add, edit or delete them on the chat's
   first screen. (Schedules are set in Backlog.)
 - **It needs its own sign-in**, besides the API key: press 🤖 → **Open browser** and sign in to your

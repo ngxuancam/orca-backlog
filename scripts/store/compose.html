@@ -2,7 +2,7 @@
 <!--
   The store images (assets/store/*.png), 1600×1000, composed from the panel shots in assets/
   (themselves taken from the mock preview: fictional data only). Served by scripts/preview-web.mjs
-  at /store/compose.html?kind=cover|home|detail|ai|settings; scripts/capture-store.mjs shoots them.
+  at /store/compose.html?kind=cover|home|batch|detail|pull-request|ai|settings; scripts/capture-store.mjs shoots them.
 -->
 <html>
   <head>
@@ -182,7 +182,9 @@
       const pages = {
         home: ['Your dashboard, like Backlog', 'Projects, your pull requests (conflicts flagged), and My Issues with due-date tabs.', 'home'],
         detail: ['Everything about an issue', "Laid out like Backlog's: properties, inline images, pull requests, worktrees, comments.", 'detail'],
-        ai: ['Backlog AI, in the panel', 'Ask about your issues and keep the chat history, when your space has the assistant.', 'ai'],
+        batch: ['Update many issues at once', 'Tick the issues, then set status, resolution, assignee, hours and dates together.', 'batch'],
+        'pull-request': ['Pull requests, in the panel', 'Description, conflicts, changed files with their diffs, and comments.', 'pull-request'],
+        ai: ['Backlog AI asks before it changes', 'Chat about your issues; see exactly what it would send, then approve or decline.', 'ai-approval'],
         settings: ['Several accounts, one per project', 'Switch account in the panel; each Orca project remembers its own. Every change is logged.', 'settings']
       }
       const page = document.getElementById('page')
