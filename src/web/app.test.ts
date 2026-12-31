@@ -1,6 +1,6 @@
 // The web panel's logic (src/web/app.ts) in Node, against a fake host: no DOM, no Backlog.
 import { assert, test } from 'orca/testing'
-import { App, tokenAt, changesOf, textOn, columnsOf, COLUMNS, issueFilterOf, DEFAULT_FILTERS, STORAGE_KEY, type Host } from './app.js'
+import { App, skillsFor, tokenAt, changesOf, textOn, columnsOf, COLUMNS, issueFilterOf, DEFAULT_FILTERS, STORAGE_KEY, type Host } from './app.js'
 import type { IssueDetail, IssueRow } from '../protocol.js'
 
 const row = (key: string): IssueRow => ({
@@ -405,6 +405,31 @@ test('"@" and "#" are offered only at the start of a word; members match without
   const suggest = new App(fake.host).suggestFor(10)
   assert.deepEqual((await suggest('@', 'nga')).map((s) => s.insert), ['@Ngà', '@Le Nga'])
   assert.deepEqual((await suggest('#', '12')).map((s) => s.insert), ['APP/web#12'])
+})
+
+test("a workspace's skills are offered only there, and leaving it drops the one chosen", async () => {
+  const options = {
+    targets: [{ value: 'ws:1', label: 'A' }, { value: 'ws:2', label: 'B' }],
+    agents: [{ value: 'claude', label: 'Claude' }],
+    skills: [
+      { value: 'code', label: 'code (workspace)', providers: [], target: 'ws:1' },
+      { value: 'code', label: 'code', providers: ['codex'] },
+      { value: 'review', label: 'review', providers: ['claude'] },
+      { value: 'review', label: 'review (workspace)', providers: [], target: 'ws:1' }
+    ],
+    focused: 'ws:1',
+    defaultAgent: 'claude'
+  }
+  const labels = (target: string, agent: string) => skillsFor(options, target, agent).map((k) => k.label)
+  assert.deepEqual([labels('ws:1', 'claude'), labels('ws:2', 'claude'), labels('ws:2', 'codex')], [['code (workspace)', 'review (workspace)'], ['review'], ['code']])
+  const fake = fakeHost({ 'launch.options': () => options, 'launch.prompt': () => ({ prompt: 'p' }) })
+  const app = new App(fake.host)
+  await app.loadLaunchOptions()
+  app.choose('APP-1', { skill: 'code' })
+  assert.deepEqual(fake.of('launch.prompt').at(-1), { key: 'APP-1', agent: 'claude', skill: 'code', target: 'ws:1' })
+  app.choose('APP-1', { target: 'ws:2' })
+  assert.equal(app.state.choice.skill, '')
+  assert.deepEqual(fake.of('launch.prompt').at(-1), { key: 'APP-1', agent: 'claude' })
 })
 
 test('a link to a known pull request opens it in the panel; others open in the browser', async () => {

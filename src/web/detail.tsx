@@ -4,7 +4,7 @@
 import { Fragment, h } from './vendor/preact.js'
 import { useState } from './vendor/hooks.js'
 import type { IssueDetail, LinkedIssue, Option } from '../protocol.js'
-import { ago, badDate, badHours, changesOf, size, type App, type Place } from './app.js'
+import { ago, badDate, badHours, changesOf, size, skillsFor, type App, type Place } from './app.js'
 import { Icon, type IconName } from './icons.js'
 import { Markdown } from './markdown.js'
 import { Changes, linkMenu, PrRow, TopBar } from './screens.js'
@@ -356,7 +356,7 @@ function LaunchCard({ issue }: { issue: IssueDetail }) {
             <Select
               label="Skill"
               value={c.skill || NO_SKILL}
-              options={[{ value: NO_SKILL, label: 'No skill' }, ...options.skills.filter((k) => !k.providers.length || k.providers.includes(c.agent))]}
+              options={[{ value: NO_SKILL, label: 'No skill' }, ...skillsFor(options, c.target, c.agent)]}
               onChange={(skill) => app.choose(issue.key, { skill: skill === NO_SKILL ? '' : skill })}
             />
           </div>

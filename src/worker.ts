@@ -82,6 +82,7 @@ import {
 import { capMarkdown } from './inline'
 import { changesIn, linkRefs, type ChangeLog } from './history'
 import { withMentions } from './mentions'
+import { skillFile, skillOptions, skillsIn, withShared } from './skills'
 
 const PAGE = 50
 /** Backlog's fixed id for "Closed"; every project has it. */
@@ -1546,13 +1547,42 @@ ${urls.join(' ')}`
     return { ok: true as const }
   })
 
+  /** The folder on this computer behind a launch target; for a new worktree, its project's. */
+  type Place = { id: string; hostId?: string | null; path?: string | null }
+  function folderOf(target: string, workspaces: readonly Place[], orcaProjects: readonly Place[]): string | null {
+    const isNew = target.startsWith('new:')
+    const [id, hostId] = isNew ? target.slice(4).split('|') : [target.slice(3)]
+    const place = (isNew ? orcaProjects : workspaces).find((p) => p.id === id && (!isNew || (p.hostId ?? '') === hostId))
+    return place?.path && (place.hostId === 'local' || !place.hostId) ? place.path : null
+  }
+
+  /** How the agent is told to use a skill: its command, or the skill's file when it would not load it. */
+  async function skillPrompt(key: string, agent: string, skill: string, target?: string): Promise<string> {
+    let folder: string | null = null
+    if (target) {
+      const [{ workspaces }, { projects: orcaProjects }] = await Promise.all([orca.host.call('workspace.list'), orca.host.call('project.list')])
+      folder = folderOf(target, workspaces, orcaProjects)
+    }
+    const here = folder ? await skillsIn(folder) : []
+    const file = skillFile(here, agent, skill)
+    if (folder && file) {
+      // A new worktree lacks the file when the repository does not commit it.
+      const other = target!.startsWith('new:') ? ` (if it is not in this worktree: ${join(folder, file)})` : ''
+      return `Read ${file}${other} and follow that skill for Backlog issue ${key}`
+    }
+    if (here.some((s) => s.name === skill)) return skillCommand(agent, skill, key)
+    const atHome = skillFile(await skillsIn(homedir()), agent, skill)
+    return atHome ? `Read ${join(homedir(), atHome)} and follow that skill for Backlog issue ${key}` : skillCommand(agent, skill, key)
+  }
+
   orca.panels.handle('launch.options', async () => {
-    const [{ workspaces }, { projects: orcaProjects }, context, agents, skills] = await Promise.all([
+    const [{ workspaces }, { projects: orcaProjects }, context, agents, installed, shared] = await Promise.all([
       orca.host.call('workspace.list'),
       orca.host.call('project.list'),
       orca.host.call('workspace.readContext'),
       installedAgents(),
-      installedSkills()
+      installedSkills(),
+      skillsIn(homedir())
     ])
     const targets: Option[] = [
       ...workspaces.map((w) => ({ value: `ws:${w.id}`, label: `${w.project ?? 'Folder'} / ${w.name}` })),
@@ -1561,11 +1591,19 @@ ${urls.join(' ')}`
         .map((p) => ({ value: `new:${p.id}|${p.hostId ?? ''}`, label: `+ New worktree in ${p.name}` }))
     ]
     const focused = context?.workspaceId ? `ws:${context.workspaceId}` : null
+    const own = await Promise.all(
+      targets.map(async ({ value }) => {
+        const folder = folderOf(value, workspaces, orcaProjects)
+        // The home folder's skills are in the list already.
+        return folder && relative(folder, homedir()) !== '' ? skillOptions(await skillsIn(folder), value) : []
+      })
+    )
+    const skills = [...own.flat(), ...withShared(installed, shared)]
     return { targets, agents: agents.agents, defaultAgent: agents.defaultAgent, skills, focused }
   })
 
-  async function launchPrompt(key: string, agent: string, skill?: string): Promise<string> {
-    if (skill) return skillCommand(agent, skill, key)
+  async function launchPrompt(key: string, agent: string, skill?: string, target?: string): Promise<string> {
+    if (skill) return skillPrompt(key, agent, skill, target)
     const i = await issue(key)
     return buildPrompt(i, `https://${current!.creds.space}/view/${i.issueKey}`)
   }
@@ -1574,7 +1612,7 @@ ${urls.join(' ')}`
   const focusTerminal = (terminalId?: string) =>
     terminalId ? orca.host.call('terminal.focus', { terminalId }).catch((e) => orca.log(`focus: ${(e as Error).message}`)) : undefined
 
-  orca.panels.handle('launch.prompt', async ({ key, agent, skill }) => ({ prompt: await launchPrompt(key, agent, skill) }))
+  orca.panels.handle('launch.prompt', async ({ key, agent, skill, target }) => ({ prompt: await launchPrompt(key, agent, skill, target) }))
 
   // --- Where each issue's agents run, on this computer --------------------------------------
   type Run = Omit<IssueRun, 'label' | 'branch'>
@@ -1692,7 +1730,7 @@ ${urls.join(' ')}`
   }
 
   async function startAgent({ key, target, agent, skill, prompt: given }: LaunchInput): Promise<{ workspaceId: string; via: string; prompt: string }> {
-    const prompt = given?.trim() || (await launchPrompt(key, agent, skill))
+    const prompt = given?.trim() || (await launchPrompt(key, agent, skill, target))
     const [projectId, hostId] = target.startsWith('new:') ? target.slice(4).split('|') : []
     const where: LaunchTarget = projectId
       ? { projectId, ...(hostId ? { hostId } : {}), name: key }

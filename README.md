@@ -7,7 +7,7 @@ Find the ticket, read it, and hand it to an agent without leaving your workspace
 
 <sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
 
-[![Version](https://img.shields.io/badge/version-v0.3.23-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.24-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -162,6 +162,9 @@ light and dark themes, and starts an agent on the ticket in one click.
 ### 🤖 Hand it to an agent
 
 - Pick a workspace (or a new worktree), an agent and a **skill**; the issue becomes the agent's task.
+- Skills come from Orca's list, from the workspace's own folders (`.agents/skills`, `.agent/skills`,
+  `.claude/skills`…) and from `~/.agents/skills`. When the agent does not load a folder by itself
+  (Claude Code and `.agents/skills`), it is told to read the skill's file.
 - Your last agent, skill and workspace are remembered for the next ticket.
 
 ### 👥 Several accounts
@@ -323,6 +326,7 @@ orca plugin dev watch . --check --json
 | `src/inline.ts`   | Backlog text to Markdown, image references to previews       |
 | `src/history.ts`  | Values changed with a comment, issue and pull request links   |
 | `src/mentions.ts` | `@Name` to Backlog's mention notation                        |
+| `src/skills.ts`   | Skills of a workspace and shared ones, and how to run them   |
 | `src/files.ts`    | Saving attachments, revealing and opening files              |
 | `src/orcaCli.ts`  | Installed agents and skills, as Orca lists them              |
 
