@@ -1170,6 +1170,20 @@ td .priority-label {
 .comment-author {
   font-weight: 700;
 }
+.changes {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.changes strong {
+  font-weight: 600;
+}
+.change-from {
+  color: var(--muted-fg);
+  text-decoration: line-through;
+}
 
 .batch-toggle {
   margin-left: auto;
@@ -2024,6 +2038,17 @@ td .priority-label {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.suggestions {
+  max-height: 216px;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--pop);
+  color: var(--pop-fg);
 }
 .member {
   display: flex;

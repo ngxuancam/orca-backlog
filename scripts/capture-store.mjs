@@ -27,7 +27,7 @@ function orca(...args) {
 
 const page = orca('tab', 'create', '--url', `${base}/web/preview.html#home`, '--worktree', 'active').browserPageId
 
-async function shoot(url, width, height, out, { wait = 1500, act, actWait = 1200 } = {}) {
+async function shoot(url, width, height, out, { wait = 1500, act, actWait = 1200, settle } = {}) {
   if (only.length && !only.some((part) => out.includes(part))) return
   orca('viewport', '--page', page, '--width', String(width), '--height', String(height))
   orca('eval', '--page', page, '--expression', `location.replace(${JSON.stringify(url)}); 1`)
@@ -42,11 +42,16 @@ async function shoot(url, width, height, out, { wait = 1500, act, actWait = 1200
   // Inline images load once they are in view, which a tab in the background only notices when it
   // draws: a screenshot makes it draw.
   for (let i = 0; ; i++) {
-    const { result } = orca('eval', '--page', page, '--expression', "String([...document.querySelectorAll('.att-img.is-loading')].filter((el) => el.getBoundingClientRect().top < innerHeight).length)")
+    const { result } = orca('eval', '--page', page, '--expression', "String([...document.querySelectorAll('.att-img.is-loading')].filter((el) => el.getBoundingClientRect().top < innerHeight && el.getBoundingClientRect().bottom > 0).length)")
     if (Number(result) === 0) break
     if (i === 10) throw new Error(`${out}: its images did not load`)
     orca('screenshot', '--page', page)
     await sleep(500)
+  }
+  // Again once the images have made the page longer.
+  if (settle) {
+    orca('eval', '--page', page, '--expression', settle)
+    await sleep(400)
   }
   const { path } = orca('screenshot', '--page', page)
   copyFileSync(path, join(repo, out))
@@ -82,6 +87,17 @@ const openPullRequest = script(`
   document.querySelector('.pr-file-head').click(); await wait(100)
   document.activeElement?.blur()`)
 
+const showComments = script(`
+  document.querySelector('.detail-body').scrollTop = 1e6`)
+
+// The comment sheet, a member named and "#" looking for an issue or a pull request.
+const nameInComment = script(`
+  button('Write a comment', document.querySelector('.update-bar')).click(); await wait(700)
+  const box = document.querySelector('.sheet textarea')
+  box.focus()
+  box.value = '@Sam Lee please check #apple'
+  box.dispatchEvent(new Event('input', { bubbles: true }))`)
+
 const askForChange = script(`
   const box = document.querySelector('.compose-box textarea')
   box.value = 'Add a bug: the Apple Pay button is off on iPad'
@@ -93,13 +109,15 @@ try {
     const theme = dark ? 'dark' : 'light'
     await shoot(preview('home', dark), 560, 860, `assets/home-${theme}.png`)
     await shoot(preview('detail', dark), 560, 1040, `assets/detail-${theme}.png`, { wait: 2200 })
+    await shoot(preview('detail', dark), 560, 760, `assets/comments-${theme}.png`, { act: showComments, settle: showComments })
+    await shoot(preview('detail', dark), 560, 760, `assets/mention-${theme}.png`, { act: nameInComment, actWait: 2500 })
     await shoot(preview('settings', dark), 560, 760, `assets/settings-${theme}.png`)
     await shoot(preview('ai', dark), 560, 760, `assets/ai-${theme}.png`, { act: openThread })
     await shoot(preview('home', dark), 560, 960, `assets/batch-${theme}.png`, { act: openBatch, actWait: 3000 })
     await shoot(preview('home', dark), 560, 1040, `assets/pull-request-${theme}.png`, { act: openPullRequest, actWait: 3000 })
     await shoot(`${preview('ai', dark)}&approval`, 560, 760, `assets/ai-approval-${theme}.png`, { act: askForChange, actWait: 3000 })
   }
-  for (const kind of ['cover', 'home', 'batch', 'detail', 'pull-request', 'ai', 'settings']) {
+  for (const kind of ['cover', 'home', 'batch', 'detail', 'comments', 'pull-request', 'ai']) {
     await shoot(`${base}/store/compose.html?kind=${kind}&t=${Date.now()}`, 1600, 1000, `assets/store/${kind}.png`, { wait: 1200 })
   }
 } finally {

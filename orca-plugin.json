@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "backlog-tasks",
   "name": "Backlog Tasks (Unofficial)",
-  "version": "0.3.22",
-  "description": "Unofficial community plugin, not made or endorsed by Nulab. Nulab Backlog in Orca: your issues and filters, batch edit, issue details, pull requests with diffs and comments, Backlog AI, and one-click hand-off to an agent with a skill.",
+  "version": "0.3.23",
+  "description": "Unofficial community plugin, not made or endorsed by Nulab. Nulab Backlog in Orca: your issues and filters, batch edit, issue details with every change, comments with @mentions and # links, pull requests with diffs, Backlog AI, and one-click hand-off to an agent with a skill.",
   "author": {
     "name": "ngxuancam",
     "url": "https://nguyenxuancam.com"
@@ -33,6 +33,11 @@
       "caption": "Everything about an issue"
     },
     {
+      "path": "assets/store/comments.png",
+      "alt": "An issue's comments with the values changed and a pull request link, in dark, and a comment naming a member with a list of issues and pull requests, in light",
+      "caption": "Comments with @ and #, and every change"
+    },
+    {
       "path": "assets/store/pull-request.png",
       "alt": "A pull request with its description, changed files with a diff, and comments, in dark and light",
       "caption": "Pull requests, in the panel"
@@ -41,11 +46,6 @@
       "path": "assets/store/ai.png",
       "alt": "Backlog AI proposing a new issue with Approve and Decline buttons, in dark and light",
       "caption": "Backlog AI asks before it changes"
-    },
-    {
-      "path": "assets/store/settings.png",
-      "alt": "Settings with two accounts and the audit log, in dark and light",
-      "caption": "Several accounts, one per project"
     }
   ],
   "engines": {

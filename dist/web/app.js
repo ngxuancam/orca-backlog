@@ -1,5 +1,17 @@
 import { Store } from './store.js';
 const NO_DIALOGS = { confirm: async () => false, pickMember: async () => undefined };
+/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
+export const fold = (text) => text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+/** The "@…" or "#…" being typed at `caret`, when there is one: its sign starts a word. */
+export function tokenAt(text, caret) {
+    const m = /(?:^|[\s(\[「（、。,])([@#])([^\s@#]{0,40})$/u.exec(text.slice(0, caret));
+    return m ? { sign: m[1], query: m[2], start: caret - m[2].length - 1 } : null;
+}
 export const ADVANCED = {
     issueTypeId: 'all',
     categoryId: 'all',
@@ -351,6 +363,20 @@ export class App {
         return meta;
     }
     membersOf = (projectId) => this.metaOf(projectId).then((m) => m.users);
+    /** What "@" (members) and "#" (issues and pull requests) offer in a comment on this project. */
+    suggestFor = (projectId) => async (sign, query) => {
+        if (sign === '#') {
+            const hits = await this.host.request('refs.search', { projectId, query }, { timeoutMs: 60_000 });
+            return hits.map((r) => ({ insert: r.ref, label: r.ref, note: `${r.summary} · ${r.status}`, icon: r.kind === 'pr' ? 'pr' : 'list' }));
+        }
+        const typed = fold(query);
+        const members = (await this.membersOf(projectId)).filter((m) => fold(m.label).includes(typed));
+        const starts = (m) => Number(fold(m.label).startsWith(typed));
+        return members
+            .sort((a, b) => starts(b) - starts(a))
+            .slice(0, 8)
+            .map((m) => ({ insert: `@${m.label}`, label: m.label, userId: Number(m.value) }));
+    };
     /** Users' icons as `data:` URLs, fetched once each. */
     #icons = new Map();
     userIcon(userId) {
@@ -805,6 +831,15 @@ export class App {
         catch (error) {
             this.say(place, 'danger', message(error));
         }
+    }
+    /** A link pressed in text: an issue, or a pull request the panel knows, opens here; the rest in the browser. */
+    followLink(place, url) {
+        const { detail, myPrs, openPr, session } = this.state;
+        const issueKey = session && url.startsWith(`https://${session.space}/view/`) ? /\/view\/([A-Z][A-Z0-9_]*-\d+)$/.exec(url)?.[1] : undefined;
+        if (issueKey)
+            return this.openIssueOfPr(issueKey);
+        const pr = [...(detail.issue?.pullRequests ?? []), ...(myPrs.prs ?? [])].find((p) => p.url === url);
+        return pr && pr.key !== openPr?.key ? this.openPullRequest(pr) : this.openLink(place, url);
     }
     async linkAction(place, url, how) {
         try {

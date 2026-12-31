@@ -7,7 +7,7 @@ import type { IssueDetail, LinkedIssue, Option } from '../protocol.js'
 import { ago, badDate, badHours, changesOf, size, type App, type Place } from './app.js'
 import { Icon, type IconName } from './icons.js'
 import { Markdown } from './markdown.js'
-import { linkMenu, PrRow, TopBar } from './screens.js'
+import { Changes, linkMenu, PrRow, TopBar } from './screens.js'
 import { issueMenu, issueUrl } from './table.js'
 import {
   Button,
@@ -429,7 +429,7 @@ function Comments({ issue }: { issue: IssueDetail }) {
               key={c.id}
               class="comment"
               onContextMenu={(e) => {
-                if ((e.target as Element).closest('a[href]')) return
+                if (!c.content || (e.target as Element).closest('a[href]')) return
                 openMenu(e as unknown as MouseEvent, [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }])
               }}
             >
@@ -440,9 +440,10 @@ function Comments({ issue }: { issue: IssueDetail }) {
                     <span class="comment-author">{c.author}</span>
                     <span class="muted small comment-date">{longDate(c.created)}</span>
                   </span>
-                  <MoreButton label="More for this comment" items={() => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }]} />
+                  {c.content ? <MoreButton label="More for this comment" items={() => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }]} /> : null}
                 </div>
-                <Markdown text={c.content} source={issue.key} place="comments" />
+                {c.content ? <Markdown text={c.content} source={issue.key} place="comments" /> : null}
+                <Changes changes={c.changes} />
               </div>
             </li>
           ))}
@@ -608,7 +609,8 @@ function UpdateForm({ issue }: { issue: IssueDetail }) {
         rows={4}
         maxRows={14}
         autoFocus
-        placeholder="Add a comment (Backlog formatting). Paste or drop images here."
+        placeholder="Add a comment (Backlog formatting): @ a member, # an issue or pull request. Paste or drop images here."
+        suggest={app.suggestFor(issue.projectId)}
         value={form.comment}
         onInput={(comment) => app.editComment(comment)}
         onSubmit={() => void app.saveIssue(issue, 'fields')}

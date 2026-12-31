@@ -1,9 +1,9 @@
 // The panel's building blocks: the app hook, buttons, form controls, sections, pills, the
 // right-click / ⋯ menu and the bottom sheet. Styles are in panel.css.
 import type { ComponentChildren, JSX } from './vendor/preact.js'
-import { createContext, h } from './vendor/preact.js'
+import { createContext, Fragment, h } from './vendor/preact.js'
 import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from './vendor/hooks.js'
-import { textOn, typeColor, type App, type Dialogs, type Place, type State, type Tone } from './app.js'
+import { fold, textOn, tokenAt, typeColor, type App, type Dialogs, type Place, type State, type Suggestion, type Tone } from './app.js'
 import type { Option } from '../protocol.js'
 import { Icon, type IconName } from './icons.js'
 import { Store } from './store.js'
@@ -182,15 +182,6 @@ export function Field({ label, hideLabel, children, hint }: { label: string; hid
     </label>
   )
 }
-
-/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
-export const fold = (text: string) =>
-  text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
 
 /** How many matches a list draws at once; typing narrows the rest. */
 const MAX_SHOWN = 300
@@ -399,8 +390,63 @@ export function Textarea(p: {
   autoFocus?: boolean
   /** Enter sends, Shift+Enter breaks the line (a chat); otherwise Ctrl/Cmd+Enter sends. */
   enterSends?: boolean
+  /** Offers what "@" and "#" may name, in a list under the box. */
+  suggest?: (sign: '@' | '#', query: string) => Promise<Suggestion[]>
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const [token, setToken] = useState<ReturnType<typeof tokenAt>>(null)
+  const [found, setFound] = useState<Suggestion[] | null>(null)
+  const [active, setActive] = useState(0)
+  /** Where the caret goes once the box shows the text with a suggestion put in. */
+  const caret = useRef<number | null>(null)
+  const track = () => {
+    const el = ref.current
+    if (!p.suggest || !el) return
+    const next = el.selectionStart === el.selectionEnd ? tokenAt(el.value, el.selectionStart) : null
+    if (next?.sign !== token?.sign || next?.query !== token?.query || next?.start !== token?.start) setToken(next)
+  }
+  useEffect(() => {
+    setActive(0)
+    if (!token || !p.suggest) return setFound(null)
+    let live = true
+    const { suggest } = p
+    // Issues are searched in Backlog: wait for a pause in typing.
+    const timer = setTimeout(
+      () =>
+        suggest(token.sign, token.query).then(
+          (list) => live && setFound(list),
+          () => live && setFound([])
+        ),
+      token.sign === '#' ? 250 : 0
+    )
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [token?.sign, token?.query, token?.start])
+  useEffect(() => {
+    if (token) listRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [!!token, found])
+  useEffect(() => {
+    listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' })
+  }, [active])
+  const choose = (s: Suggestion) => {
+    const el = ref.current
+    if (!el || !token) return
+    const end = token.start + 1 + token.query.length
+    const after = el.value.slice(end)
+    const put = `${s.insert}${/^\s/.test(after) ? '' : ' '}`
+    caret.current = token.start + s.insert.length + 1
+    setToken(null)
+    p.onInput(el.value.slice(0, token.start) + put + after)
+  }
+  useLayoutEffect(() => {
+    if (caret.current === null) return
+    ref.current?.focus({ preventScroll: true })
+    ref.current?.setSelectionRange(caret.current, caret.current)
+    caret.current = null
+  }, [p.value])
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -412,7 +458,7 @@ export function Textarea(p: {
   useEffect(() => {
     if (p.autoFocus) ref.current?.focus({ preventScroll: true })
   }, [])
-  return (
+  const box = (
     <Field label={p.label} hideLabel={p.hideLabel}>
       <textarea
         ref={ref}
@@ -421,11 +467,32 @@ export function Textarea(p: {
         rows={p.rows ?? 3}
         value={p.value}
         placeholder={p.placeholder}
-        onInput={(e) => p.onInput((e.currentTarget as HTMLTextAreaElement).value)}
+        onInput={(e) => {
+          p.onInput((e.currentTarget as HTMLTextAreaElement).value)
+          track()
+        }}
+        onClick={track}
+        onKeyUp={(e) => (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') && track()}
+        onBlur={() => setToken(null)}
         onPaste={(e) => p.onPaste?.(e as unknown as ClipboardEvent)}
         onKeyDown={(e) => {
           // Never while an input method (Vietnamese, Japanese…) is still composing a word.
           if (e.isComposing || e.keyCode === 229) return
+          if (token && e.key === 'Escape') {
+            // Closes the list only, not the sheet the box is in.
+            e.stopPropagation()
+            return setToken(null)
+          }
+          if (token && found?.length && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              return setActive((active + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length)
+            }
+            if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault()
+              return choose(found[active] ?? found[0]!)
+            }
+          }
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (p.enterSends && !e.shiftKey))) {
             e.preventDefault()
             p.onSubmit?.()
@@ -433,6 +500,29 @@ export function Textarea(p: {
         }}
       />
     </Field>
+  )
+  if (!token || (found && !found.length)) return box
+  return (
+    <Fragment>
+      {box}
+      <ul ref={listRef} class="suggestions" role="listbox" aria-label={token.sign === '@' ? 'Members' : 'Issues and pull requests'} onMouseDown={(e) => e.preventDefault()}>
+        {found ? (
+          found.map((s, i) => (
+            <li key={s.insert} role="option" aria-selected={i === active} class={cx('member', i === active && 'is-active')} title={s.note ? `${s.label} ${s.note}` : s.label} onPointerMove={() => i !== active && setActive(i)} onClick={() => choose(s)}>
+              {s.icon ? <Icon name={s.icon} size={14} /> : <Avatar userId={s.userId} name={s.label} size={20} />}
+              <span class="member-name">
+                {s.label}
+                {s.note ? <span class="muted small"> {s.note}</span> : null}
+              </span>
+            </li>
+          ))
+        ) : (
+          <li>
+            <Spinner label="Searching" />
+          </li>
+        )}
+      </ul>
+    </Fragment>
   )
 }
 

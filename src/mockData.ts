@@ -110,7 +110,9 @@ const detail: IssueDetail = {
   ],
   comments: [
     { id: 1, author: 'Sam Lee', content: 'Also happens on iPad.  \nScreenshot attached.', created: now - 20 * hour },
-    { id: 2, author: 'Alex Kim', content: 'Fixed the flex alignment, PR is up for review.', created: now - 2 * hour }
+    { id: 2, author: 'Alex Kim', content: 'Fixed the flex alignment, PR is up for review.', changes: [{ field: 'Status', from: 'Open', to: 'In Progress' }], created: now - 2 * hour },
+    { id: 3, author: 'Alex Kim', content: 'Add [SHOP/shop-web#212](https://acme.backlog.com/git/SHOP/shop-web/pullRequests/212) Fix Apple Pay button alignment on Safari', created: now - 2 * hour },
+    { id: 4, author: 'Sam Lee', content: '', changes: [{ field: 'Assignee', from: 'Sam Lee', to: 'Alex Kim' }, { field: 'Milestone', from: null, to: 'Sprint 13' }, { field: 'Description', from: null, to: null }], created: now - hour }
   ],
   parent: { key: 'SHOP-100', summary: 'Checkout polish for v2.0', status: 'In Progress', statusId: 2 },
   children: [],
@@ -171,6 +173,11 @@ export const requests = {
       project: 'Acme Shop (SHOP)'
     }
   ],
+  'refs.search': ({ query }: { query: string }) =>
+    [
+      ...rows.map((r) => ({ kind: 'issue', ref: r.key, summary: r.summary, status: r.status })),
+      { kind: 'pr', ref: 'SHOP/shop-web#212', summary: 'Fix Apple Pay button alignment on Safari', status: 'Open' }
+    ].filter((r) => `${r.ref} ${r.summary}`.toLowerCase().includes(query.toLowerCase())),
   'pullRequests.conflicts': (input: { keys: string[] }) =>
     Object.fromEntries(
       input.keys.map((k): [string, ConflictCheck] => [k, k === '5-215' ? { state: 'conflict', files: ['src/cdn.ts'] } : { state: 'clean' }])

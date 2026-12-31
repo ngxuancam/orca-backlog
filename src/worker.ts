@@ -44,6 +44,7 @@ import type {
   LinkedIssue,
   PullRequest,
   PullRequestDetail,
+  RefHit,
   ConflictCheck,
   Meta,
   Option,
@@ -79,6 +80,8 @@ import {
   type Fetched
 } from './backlogAi'
 import { capMarkdown } from './inline'
+import { changesIn, linkRefs, type ChangeLog } from './history'
+import { withMentions } from './mentions'
 
 const PAGE = 50
 /** Backlog's fixed id for "Closed"; every project has it. */
@@ -144,7 +147,7 @@ type PullRequestEntity = {
   attachments?: (Named & { size: number })[]
 }
 type Repository = Named & { httpUrl?: string; sshUrl?: string }
-type Comment = { id: number; content: string | null; createdUser: Named; created: string }
+type Comment = { id: number; content: string | null; changeLog?: ChangeLog[] | null; createdUser: Named; created: string }
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : null)
 const toRow = (i: Issue): IssueRow => ({
@@ -1206,6 +1209,60 @@ ${urls.join(' ')}`
     return project.textFormattingRule ?? 'markdown'
   }
 
+  /** A comment as it is sent: "@Name" of a project's member as Backlog's mention. */
+  async function mentioning(comment: string, of: (p: Project) => boolean): Promise<string> {
+    if (!comment.includes('@')) return comment
+    const project = (await projects()).find(of)
+    return project ? withMentions(comment, await userOptions(String(project.id))) : comment
+  }
+
+  /** Each repository's latest pull requests, kept a minute: one search asks on every pause in typing. */
+  const latestPrs = new Map<string, { at: number; prs: Promise<PullRequestEntity[]> }>()
+  function latestPrsOf(project: Project, repo: Repository): Promise<PullRequestEntity[]> {
+    const id = `${current!.session.accountId} ${repo.id}`
+    const known = latestPrs.get(id)
+    if (known && Date.now() - known.at < 60_000) return known.prs
+    const prs = orNone(get<PullRequestEntity[]>(`/projects/${project.id}/git/repositories/${repo.id}/pullRequests`, { count: 100 }))
+    latestPrs.set(id, { at: Date.now(), prs })
+    return prs
+  }
+
+  orca.panels.handle('refs.search', async ({ projectId, query }): Promise<RefHit[]> => {
+    await creds()
+    const project = (await projects()).find((p) => p.id === projectId)
+    if (!project) return []
+    const text = query.trim()
+    const number = new RegExp(`^(?:${project.projectKey}-)?(\\d+)$`, 'i').exec(text)?.[1]
+    const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    const [exact, found, prs] = await Promise.all([
+      number ? issue(`${project.projectKey}-${number}`).catch(() => null) : null,
+      orNone(get<Issue[]>('/issues', { projectId: [projectId], keyword: text || undefined, sort: 'updated', order: 'desc', count: 8 })),
+      reposOf(project).then((repos) =>
+        Promise.all(
+          repos.map(async (repo) => {
+            const latest = await latestPrsOf(project, repo)
+            const hits = latest.filter((pr) => !text || String(pr.number).startsWith(text) || plain(pr.summary).includes(plain(text)))
+            // An older one, by its exact number.
+            if (/^\d+$/.test(text) && !latest.some((pr) => String(pr.number) === text)) {
+              const older = await get<PullRequestEntity>(`/projects/${projectId}/git/repositories/${repo.id}/pullRequests/${text}`).catch(() => null)
+              if (older) hits.unshift(older)
+            }
+            return hits.map((pr) => ({ repo, pr }))
+          })
+        )
+      )
+    ])
+    const issues = [...(exact ? [exact] : []), ...found.filter((i) => i.issueKey !== exact?.issueKey)].slice(0, 6)
+    const pulls = prs
+      .flat()
+      .sort((a, b) => Number(String(b.pr.number) === text) - Number(String(a.pr.number) === text) || Date.parse(b.pr.updated) - Date.parse(a.pr.updated))
+      .slice(0, 6)
+    return [
+      ...issues.map((i): RefHit => ({ kind: 'issue', ref: i.issueKey, summary: i.summary, status: i.status.name })),
+      ...pulls.map(({ repo, pr }): RefHit => ({ kind: 'pr', ref: `${project.projectKey}/${repo.name}#${pr.number}`, summary: pr.summary, status: pr.status.name }))
+    ]
+  })
+
   orca.panels.handle('issue.update', async ({ key, changes }) => {
     const path = `/issues/${encodeURIComponent(key)}`
     const form = changeForm(changes)
@@ -1215,6 +1272,7 @@ ${urls.join(' ')}`
       return file
     })
     let comment = changes.comment?.trim() ?? ''
+    comment = await mentioning(comment, (p) => p.projectKey === key.slice(0, key.lastIndexOf('-')))
     if (files.length) comment = withFiles(comment, files.map((f) => f.name), await formattingOf(key))
     const fields = Object.keys(form).length
     if (!fields && !comment) throw new Error('Nothing to save')
@@ -1255,19 +1313,39 @@ ${urls.join(' ')}`
     return { row: toRow(after), changed: true }
   })
 
+  /** Comments as the panel shows them, oldest first: with text, changed values, or both. */
+  const commentsOf = (comments: Comment[], markdown: (text: string) => string) =>
+    comments
+      .map((c) => ({
+        id: c.id,
+        author: c.createdUser.name,
+        authorId: c.createdUser.id,
+        content: c.content?.trim() ? markdown(c.content) : '',
+        changes: changesIn(c.changeLog, c.content ?? ''),
+        created: Date.parse(c.created)
+      }))
+      .filter((c) => c.content || c.changes.length)
+      .reverse()
+
+  /** Backlog text for the panel, with the issues and pull requests it names as links. */
+  async function markdownWith(attachments: Named[], prs: PullRequest[], self?: string) {
+    const keys = (await projects()).map((p) => p.projectKey)
+    return (text: string) => backlogMarkdown(linkRefs(text, current!.creds.space, keys, prs, self), attachments)
+  }
+
   async function detailOf(key: string): Promise<IssueDetail> {
     const [i, comments] = await Promise.all([
       issue(key),
       get<Comment[]>(`/issues/${encodeURIComponent(key)}/comments`, { order: 'desc', count: 20 })
     ])
-    const texts = comments.filter((c) => c.content?.trim()).reverse()
     const [links, pullRequests] = await Promise.all([linksOf(i), pullRequestsOf(i)])
     const url = `https://${current!.creds.space}/view/${i.issueKey}`
+    const markdown = await markdownWith(i.attachments, pullRequests, i.issueKey)
     return {
       ...toRow(i),
       url,
       projectId: i.projectId,
-      description: backlogMarkdown(i.description ?? '', i.attachments),
+      description: markdown(i.description ?? ''),
       assignee: i.assignee?.name ?? null,
       createdUser: i.createdUser?.name ?? null,
       created: Date.parse(i.created),
@@ -1275,16 +1353,10 @@ ${urls.join(' ')}`
       milestones: i.milestone.map((m) => m.name),
       categories: i.category.map((c) => c.name),
       attachments: i.attachments.map((a) => ({ id: a.id, name: a.name, size: a.size, kind: attachmentKind(a.name) })),
-      comments: texts.map((c) => ({
-        id: c.id,
-        author: c.createdUser.name,
-        authorId: c.createdUser.id,
-        content: backlogMarkdown(c.content!, i.attachments),
-        created: Date.parse(c.created)
-      })),
+      comments: commentsOf(comments, markdown),
       ...links,
       pullRequests,
-      links: linksIn(url, pullRequests, i.description ?? '', texts.map((c) => c.content!)),
+      links: linksIn(url, pullRequests, i.description ?? '', comments.map((c) => c.content ?? '').reverse()),
       fields: fieldsOf(i)
     }
   }
@@ -1430,15 +1502,12 @@ ${urls.join(' ')}`
     const repo = project && (await reposOf(project)).find((r) => r.id === info.repoId)
     if (!project || !repo) throw new Error('Its repository is not among your projects any more.')
     const [pr, comments] = await Promise.all([get<PullRequestEntity>(path), get<Comment[]>(`${path}/comments`, { order: 'desc', count: PR_COMMENTS })])
-    const attachments = pr.attachments ?? []
+    const markdown = await markdownWith(pr.attachments ?? [], [])
     return {
       ...toPullRequest(project, repo, pr),
-      description: backlogMarkdown(pr.description ?? '', attachments),
+      description: markdown(pr.description ?? ''),
       created: Date.parse(pr.created ?? pr.updated),
-      comments: comments
-        .filter((c) => c.content?.trim())
-        .reverse()
-        .map((c) => ({ id: c.id, author: c.createdUser.name, authorId: c.createdUser.id, content: backlogMarkdown(c.content!, attachments), created: Date.parse(c.created) })),
+      comments: commentsOf(comments, markdown),
       moreComments: comments.length === PR_COMMENTS
     }
   }
@@ -1463,7 +1532,7 @@ ${urls.join(' ')}`
     const { info, path } = knownPr(key)
     await audit.track(
       inSpace({ action: 'Commented on pull request', api: `POST /api/v2${path}/comments`, target: info.label, details: `"${excerpt(content)}"` }),
-      async () => send(await creds(), { method: 'POST', form: { content } }, `${path}/comments`)
+      async () => send(await creds(), { method: 'POST', form: { content: await mentioning(content, (p) => p.id === info.projectId) } }, `${path}/comments`)
     )
     return prDetail(key)
   })

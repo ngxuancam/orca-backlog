@@ -1,6 +1,6 @@
 // Backlog text (description, comments) and AI answers as HTML: Markdown by marked, then cleaned by
 // DOMPurify, since the text comes from Backlog and must not run code in the panel. Links open in
-// the browser (right-click for more); `![alt](attachment:<id>)` images become preview buttons, as
+// the browser, or here for a pull request the panel knows (right-click for more); `![alt](attachment:<id>)` images become preview buttons, as
 // the frame has no network to show them inline.
 import { h } from './vendor/preact.js';
 import { useEffect, useMemo, useRef } from './vendor/hooks.js';
@@ -94,7 +94,7 @@ export function Markdown({ text, source, place, class: cls }) {
             if (!a)
                 return;
             e.preventDefault();
-            void app.openLink(place, a.href);
+            void app.followLink(place, a.href);
         }, onContextMenu: (e) => {
             const a = linkOf(e);
             if (!a)
