@@ -67,6 +67,18 @@ export function linkMenu(app, place, url, extra = []) {
     ];
 }
 /** One pull request: a click opens its details here; right-click or ⋯ for more; a red Conflict when git finds one. */
+/** The values changed with a comment, a line each, as Backlog lists them. */
+export function Changes({ changes }) {
+    if (!changes?.length)
+        return null;
+    return (h("ul", { class: "changes" }, changes.map((c, i) => (h("li", { key: i },
+        h("span", { class: "muted" }, c.field),
+        ' ',
+        c.from === null && c.to === null ? 'updated' : null,
+        c.from !== null ? h("span", { class: "change-from" }, c.from) : null,
+        c.from !== null ? ' → ' : null,
+        c.to !== null ? h("strong", null, c.to) : c.from !== null ? h("span", { class: "muted" }, "none") : null)))));
+}
 export function PrRow({ pr, place, check, showProject }) {
     const [, app] = useApp();
     const items = () => linkMenu(app, place, pr.url, [

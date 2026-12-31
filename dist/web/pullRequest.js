@@ -6,7 +6,7 @@ import { useState } from './vendor/hooks.js';
 import { ago } from './app.js';
 import { Icon } from './icons.js';
 import { Markdown } from './markdown.js';
-import { linkMenu, TopBar } from './screens.js';
+import { Changes, linkMenu, TopBar } from './screens.js';
 import { Avatar, Badge, Button, Callout, cx, Empty, IconButton, MoreButton, Notice, openMenu, Pill, Spinner, Textarea, useApp } from './ui.js';
 /** More lines than this in one file are left to Backlog. */
 const MAX_LINES = 1500;
@@ -110,9 +110,10 @@ export function PullRequestView({ pr: listed }) {
                                 h("span", null,
                                     h("span", { class: "comment-author" }, c.author),
                                     h("span", { class: "muted small comment-date" }, fullDate(c.created))),
-                                h(IconButton, { icon: "copy", label: "Copy comment", class: "tiny", onClick: () => void app.copyText('prComment', c.content, 'Copied the comment') })),
-                            h(Markdown, { text: c.content, source: pr.key, place: "prComment" }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
-                    h(Textarea, { label: "Write a comment", hideLabel: true, rows: 3, maxRows: 14, placeholder: "Write a comment\u2026 (Ctrl+Enter sends)", value: s.prDraft, onInput: (prDraft) => app.set({ prDraft }), onSubmit: () => void app.commentOnPr() }),
+                                c.content ? h(IconButton, { icon: "copy", label: "Copy comment", class: "tiny", onClick: () => void app.copyText('prComment', c.content, 'Copied the comment') }) : null),
+                            c.content ? h(Markdown, { text: c.content, source: pr.key, place: "prComment" }) : null,
+                            h(Changes, { changes: c.changes }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
+                    h(Textarea, { label: "Write a comment", hideLabel: true, rows: 3, maxRows: 14, placeholder: "Write a comment: @ a member, # an issue or pull request (Ctrl+Enter sends)", suggest: pr.projectId ? app.suggestFor(pr.projectId) : undefined, value: s.prDraft, onInput: (prDraft) => app.set({ prDraft }), onSubmit: () => void app.commentOnPr() }),
                     h(Notice, { place: "prComment" }),
                     h("div", { class: "row" },
                         h(Button, { variant: "primary", icon: "send", disabled: s.prSending || !s.prDraft.trim(), onClick: () => void app.commentOnPr() }, s.prSending ? 'Sending…' : 'Comment')))) : null))));

@@ -1,6 +1,6 @@
 // The web panel's logic (src/web/app.ts) in Node, against a fake host: no DOM, no Backlog.
 import { assert, test } from 'orca/testing'
-import { App, changesOf, textOn, columnsOf, COLUMNS, issueFilterOf, DEFAULT_FILTERS, STORAGE_KEY, type Host } from './app.js'
+import { App, tokenAt, changesOf, textOn, columnsOf, COLUMNS, issueFilterOf, DEFAULT_FILTERS, STORAGE_KEY, type Host } from './app.js'
 import type { IssueDetail, IssueRow } from '../protocol.js'
 
 const row = (key: string): IssueRow => ({
@@ -392,6 +392,31 @@ test('a pull request opens over its issue; files page in; back returns to the is
   assert.deepEqual([app.state.prDraft, app.state.prSending, app.state.notice?.tone], ['Hello', false, 'danger'])
   app.openIssueOfPr('APP-1')
   assert.deepEqual([app.state.openPr, app.state.openKey], [null, 'APP-1'])
+})
+
+test('"@" and "#" are offered only at the start of a word; members match without accents', async () => {
+  assert.deepEqual(tokenAt('hi @tr', 6), { sign: '@', query: 'tr', start: 3 })
+  assert.deepEqual(tokenAt('#', 1), { sign: '#', query: '', start: 0 })
+  for (const text of ['a@b', '# Title', '##', '@tr ', 'APP/web#1']) assert.equal(tokenAt(text, text.length), null)
+  const fake = fakeHost({
+    'meta.get': () => ({ users: [{ value: '1', label: 'Le Nga' }, { value: '2', label: 'Ngà' }] }),
+    'refs.search': () => [{ kind: 'pr', ref: 'APP/web#12', summary: 'Fix', status: 'Open' }]
+  })
+  const suggest = new App(fake.host).suggestFor(10)
+  assert.deepEqual((await suggest('@', 'nga')).map((s) => s.insert), ['@Ngà', '@Le Nga'])
+  assert.deepEqual((await suggest('#', '12')).map((s) => s.insert), ['APP/web#12'])
+})
+
+test('a link to a known pull request opens it in the panel; others open in the browser', async () => {
+  const pr = { key: '5-1', number: 1, summary: 'Fix', repo: 'web', branch: 'b', base: 'main', status: 'Open', statusId: 1, author: null, updated: 0, url: 'https://acme.backlog.com/git/APP/web/pullRequests/1' }
+  const app = new App(fakeHost().host)
+  const opened: string[] = []
+  app.openLink = async (_place, url) => void opened.push(url)
+  app.set({ openKey: 'APP-1', detail: { issue: { ...detail, pullRequests: [pr] }, error: null } })
+  app.followLink('comments', 'https://example.com/')
+  app.followLink('comments', pr.url)
+  await settle()
+  assert.deepEqual([opened, app.state.openPr?.key], [['https://example.com/'], '5-1'])
 })
 
 test('Backlog AI: signing in on the web opens the chat by itself, with its history', async () => {

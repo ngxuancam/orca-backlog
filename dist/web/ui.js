@@ -1,6 +1,6 @@
-import { createContext, h } from './vendor/preact.js';
+import { createContext, Fragment, h } from './vendor/preact.js';
 import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from './vendor/hooks.js';
-import { textOn, typeColor } from './app.js';
+import { fold, textOn, tokenAt, typeColor } from './app.js';
 import { Icon } from './icons.js';
 import { Store } from './store.js';
 // --- The app -------------------------------------------------------------------------------------
@@ -103,13 +103,6 @@ export function Field({ label, hideLabel, children, hint }) {
         children,
         hint ? h("span", { class: "field-hint" }, hint) : null));
 }
-/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
-export const fold = (text) => text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase();
 /** How many matches a list draws at once; typing narrows the rest. */
 const MAX_SHOWN = 300;
 /**
@@ -240,6 +233,58 @@ export function Input(p) {
 /** A text box that grows with what is typed; Ctrl/Cmd+Enter submits. */
 export function Textarea(p) {
     const ref = useRef(null);
+    const listRef = useRef(null);
+    const [token, setToken] = useState(null);
+    const [found, setFound] = useState(null);
+    const [active, setActive] = useState(0);
+    /** Where the caret goes once the box shows the text with a suggestion put in. */
+    const caret = useRef(null);
+    const track = () => {
+        const el = ref.current;
+        if (!p.suggest || !el)
+            return;
+        const next = el.selectionStart === el.selectionEnd ? tokenAt(el.value, el.selectionStart) : null;
+        if (next?.sign !== token?.sign || next?.query !== token?.query || next?.start !== token?.start)
+            setToken(next);
+    };
+    useEffect(() => {
+        setActive(0);
+        if (!token || !p.suggest)
+            return setFound(null);
+        let live = true;
+        const { suggest } = p;
+        // Issues are searched in Backlog: wait for a pause in typing.
+        const timer = setTimeout(() => suggest(token.sign, token.query).then((list) => live && setFound(list), () => live && setFound([])), token.sign === '#' ? 250 : 0);
+        return () => {
+            live = false;
+            clearTimeout(timer);
+        };
+    }, [token?.sign, token?.query, token?.start]);
+    useEffect(() => {
+        if (token)
+            listRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [!!token, found]);
+    useEffect(() => {
+        listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+    }, [active]);
+    const choose = (s) => {
+        const el = ref.current;
+        if (!el || !token)
+            return;
+        const end = token.start + 1 + token.query.length;
+        const after = el.value.slice(end);
+        const put = `${s.insert}${/^\s/.test(after) ? '' : ' '}`;
+        caret.current = token.start + s.insert.length + 1;
+        setToken(null);
+        p.onInput(el.value.slice(0, token.start) + put + after);
+    };
+    useLayoutEffect(() => {
+        if (caret.current === null)
+            return;
+        ref.current?.focus({ preventScroll: true });
+        ref.current?.setSelectionRange(caret.current, caret.current);
+        caret.current = null;
+    }, [p.value]);
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el)
@@ -253,16 +298,46 @@ export function Textarea(p) {
         if (p.autoFocus)
             ref.current?.focus({ preventScroll: true });
     }, []);
-    return (h(Field, { label: p.label, hideLabel: p.hideLabel },
-        h("textarea", { ref: ref, class: "control textarea", "aria-label": p.label, rows: p.rows ?? 3, value: p.value, placeholder: p.placeholder, onInput: (e) => p.onInput(e.currentTarget.value), onPaste: (e) => p.onPaste?.(e), onKeyDown: (e) => {
+    const box = (h(Field, { label: p.label, hideLabel: p.hideLabel },
+        h("textarea", { ref: ref, class: "control textarea", "aria-label": p.label, rows: p.rows ?? 3, value: p.value, placeholder: p.placeholder, onInput: (e) => {
+                p.onInput(e.currentTarget.value);
+                track();
+            }, onClick: track, onKeyUp: (e) => (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') && track(), onBlur: () => setToken(null), onPaste: (e) => p.onPaste?.(e), onKeyDown: (e) => {
                 // Never while an input method (Vietnamese, Japanese…) is still composing a word.
                 if (e.isComposing || e.keyCode === 229)
                     return;
+                if (token && e.key === 'Escape') {
+                    // Closes the list only, not the sheet the box is in.
+                    e.stopPropagation();
+                    return setToken(null);
+                }
+                if (token && found?.length && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        return setActive((active + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length);
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                        e.preventDefault();
+                        return choose(found[active] ?? found[0]);
+                    }
+                }
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (p.enterSends && !e.shiftKey))) {
                     e.preventDefault();
                     p.onSubmit?.();
                 }
             } })));
+    if (!token || (found && !found.length))
+        return box;
+    return (h(Fragment, null,
+        box,
+        h("ul", { ref: listRef, class: "suggestions", role: "listbox", "aria-label": token.sign === '@' ? 'Members' : 'Issues and pull requests', onMouseDown: (e) => e.preventDefault() }, found ? (found.map((s, i) => (h("li", { key: s.insert, role: "option", "aria-selected": i === active, class: cx('member', i === active && 'is-active'), title: s.note ? `${s.label} ${s.note}` : s.label, onPointerMove: () => i !== active && setActive(i), onClick: () => choose(s) },
+            s.icon ? h(Icon, { name: s.icon, size: 14 }) : h(Avatar, { userId: s.userId, name: s.label, size: 20 }),
+            h("span", { class: "member-name" },
+                s.label,
+                s.note ? h("span", { class: "muted small" },
+                    " ",
+                    s.note) : null))))) : (h("li", null,
+            h(Spinner, { label: "Searching" }))))));
 }
 export function Checkbox(p) {
     return (h("label", { class: cx('checkbox', p.disabled && 'is-disabled') },

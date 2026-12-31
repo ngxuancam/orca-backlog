@@ -32,6 +32,7 @@ import type {
   PullRequest,
   PullRequestDetail,
   PullRequestFile,
+  RefHit,
   Session,
   SortKey,
   Subtasking
@@ -84,6 +85,24 @@ export type Place =
   | 'issues'
   | 'batch'
   | 'settings'
+
+/** One thing a comment box offers after "@" or "#"; `insert` replaces what was typed. */
+export type Suggestion = { insert: string; label: string; note?: string; userId?: number; icon?: 'pr' | 'list' }
+
+/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
+export const fold = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+
+/** The "@…" or "#…" being typed at `caret`, when there is one: its sign starts a word. */
+export function tokenAt(text: string, caret: number): { sign: '@' | '#'; query: string; start: number } | null {
+  const m = /(?:^|[\s(\[「（、。,])([@#])([^\s@#]{0,40})$/u.exec(text.slice(0, caret))
+  return m ? { sign: m[1] as '@' | '#', query: m[2]!, start: caret - m[2]!.length - 1 } : null
+}
 
 export const ADVANCED = {
   issueTypeId: 'all',
@@ -593,6 +612,21 @@ export class App {
   }
   membersOf = (projectId: number): Promise<Option[]> => this.metaOf(projectId).then((m) => m.users)
 
+  /** What "@" (members) and "#" (issues and pull requests) offer in a comment on this project. */
+  suggestFor = (projectId: number) => async (sign: '@' | '#', query: string): Promise<Suggestion[]> => {
+    if (sign === '#') {
+      const hits: RefHit[] = await this.host.request('refs.search', { projectId, query }, { timeoutMs: 60_000 })
+      return hits.map((r) => ({ insert: r.ref, label: r.ref, note: `${r.summary} · ${r.status}`, icon: r.kind === 'pr' ? 'pr' : 'list' }))
+    }
+    const typed = fold(query)
+    const members = (await this.membersOf(projectId)).filter((m) => fold(m.label).includes(typed))
+    const starts = (m: Option) => Number(fold(m.label).startsWith(typed))
+    return members
+      .sort((a, b) => starts(b) - starts(a))
+      .slice(0, 8)
+      .map((m) => ({ insert: `@${m.label}`, label: m.label, userId: Number(m.value) }))
+  }
+
   /** Users' icons as `data:` URLs, fetched once each. */
   #icons = new Map<number, Promise<string>>()
   userIcon(userId: number): Promise<string> {
@@ -1047,6 +1081,15 @@ export class App {
     } catch (error) {
       this.say(place, 'danger', message(error))
     }
+  }
+
+  /** A link pressed in text: an issue, or a pull request the panel knows, opens here; the rest in the browser. */
+  followLink(place: Place, url: string): Promise<void> | void {
+    const { detail, myPrs, openPr, session } = this.state
+    const issueKey = session && url.startsWith(`https://${session.space}/view/`) ? /\/view\/([A-Z][A-Z0-9_]*-\d+)$/.exec(url)?.[1] : undefined
+    if (issueKey) return this.openIssueOfPr(issueKey)
+    const pr = [...(detail.issue?.pullRequests ?? []), ...(myPrs.prs ?? [])].find((p) => p.url === url)
+    return pr && pr.key !== openPr?.key ? this.openPullRequest(pr) : this.openLink(place, url)
   }
 
   async linkAction(place: Place, url: string, how: 'copy' | 'browser' | 'orca'): Promise<void> {

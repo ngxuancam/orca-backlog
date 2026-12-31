@@ -7,7 +7,7 @@ import type { PullRequest, PullRequestFile } from '../protocol.js'
 import { ago } from './app.js'
 import { Icon } from './icons.js'
 import { Markdown } from './markdown.js'
-import { linkMenu, TopBar } from './screens.js'
+import { Changes, linkMenu, TopBar } from './screens.js'
 import { Avatar, Badge, Button, Callout, cx, Empty, IconButton, MoreButton, Notice, openMenu, Pill, Spinner, Textarea, useApp } from './ui.js'
 
 /** More lines than this in one file are left to Backlog. */
@@ -162,9 +162,10 @@ export function PullRequestView({ pr: listed }: { pr: PullRequest }) {
                             <span class="comment-author">{c.author}</span>
                             <span class="muted small comment-date">{fullDate(c.created)}</span>
                           </span>
-                          <IconButton icon="copy" label="Copy comment" class="tiny" onClick={() => void app.copyText('prComment', c.content, 'Copied the comment')} />
+                          {c.content ? <IconButton icon="copy" label="Copy comment" class="tiny" onClick={() => void app.copyText('prComment', c.content, 'Copied the comment')} /> : null}
                         </div>
-                        <Markdown text={c.content} source={pr.key} place="prComment" />
+                        {c.content ? <Markdown text={c.content} source={pr.key} place="prComment" /> : null}
+                        <Changes changes={c.changes} />
                       </div>
                     </li>
                   ))}
@@ -172,7 +173,7 @@ export function PullRequestView({ pr: listed }: { pr: PullRequest }) {
               ) : (
                 <Empty icon="comment">No comments yet.</Empty>
               )}
-              <Textarea label="Write a comment" hideLabel rows={3} maxRows={14} placeholder="Write a comment… (Ctrl+Enter sends)" value={s.prDraft} onInput={(prDraft) => app.set({ prDraft })} onSubmit={() => void app.commentOnPr()} />
+              <Textarea label="Write a comment" hideLabel rows={3} maxRows={14} placeholder="Write a comment: @ a member, # an issue or pull request (Ctrl+Enter sends)" suggest={pr.projectId ? app.suggestFor(pr.projectId) : undefined} value={s.prDraft} onInput={(prDraft) => app.set({ prDraft })} onSubmit={() => void app.commentOnPr()} />
               <Notice place="prComment" />
               <div class="row">
                 <Button variant="primary" icon="send" disabled={s.prSending || !s.prDraft.trim()} onClick={() => void app.commentOnPr()}>

@@ -223,12 +223,18 @@ export type PullRequest = {
   issueKey?: string | null
 }
 
+/** An issue or pull request to name in a comment; `ref` is what goes in the text (`APP-1`, `APP/web#12`). */
+export type RefHit = { kind: 'issue' | 'pr'; ref: string; summary: string; status: string }
+
+/** One value changed with a comment; `null`: none. Both `null`: only that it changed (a description). */
+export type CommentChange = { field: string; from: string | null; to: string | null }
+
 /** A pull request opened in the panel. */
 export type PullRequestDetail = PullRequest & {
   description: string
   created: number
   /** Oldest first; `moreComments`: Backlog has older ones than these. */
-  comments: { id: number; author: string; authorId: number; content: string; created: number }[]
+  comments: { id: number; author: string; authorId: number; content: string; changes?: CommentChange[]; created: number }[]
   moreComments: boolean
 }
 
@@ -369,7 +375,8 @@ export type IssueDetail = IssueRow & {
   milestones: string[]
   categories: string[]
   attachments: { id: number; name: string; size: number; kind: AttachmentKind }[]
-  comments: { id: number; author: string; authorId?: number; content: string; created: number }[]
+  /** `content` is empty for one that only changed values. */
+  comments: { id: number; author: string; authorId?: number; content: string; changes?: CommentChange[]; created: number }[]
   parent: LinkedIssue | null
   children: LinkedIssue[]
   related: LinkedIssue[]
@@ -490,6 +497,11 @@ declare module 'orca' {
     'attachment.data': { input: { key: string; attachmentId: number; offset?: number }; output: { mime: string; data: string; next: number | null } }
     /** A user's Backlog icon, to draw avatars; cached while the worker runs. */
     'user.icon': { input: { userId: number }; output: { mime: string; data: string } }
+    /**
+     * Issues and pull requests of a project to name in a comment, by number, key or words; the
+     * latest ones for an empty query.
+     */
+    'refs.search': { input: { projectId: number; query: string }; output: RefHit[] }
     /** One pull request (by `PullRequest.key`, from an earlier list) with its description and comments. */
     'pullRequest.get': { input: { key: string }; output: PullRequestDetail }
     /** Its changed files, a page at a time from `offset`. */
