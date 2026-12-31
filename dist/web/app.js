@@ -12,6 +12,12 @@ export function tokenAt(text, caret) {
     const m = /(?:^|[\s(\[「（、。,])([@#])([^\s@#]{0,40})$/u.exec(text.slice(0, caret));
     return m ? { sign: m[1], query: m[2], start: caret - m[2].length - 1 } : null;
 }
+/** The skills an agent can run in a workspace; the workspace's own win over others of the same name. */
+export function skillsFor(options, target, agent) {
+    const fits = options.skills.filter((k) => (!k.target || k.target === target) && (!k.providers.length || k.providers.includes(agent)));
+    const own = new Set(fits.filter((k) => k.target).map((k) => k.value));
+    return fits.filter((k) => k.target || !own.has(k.value));
+}
 export const ADVANCED = {
     issueTypeId: 'all',
     categoryId: 'all',
@@ -538,8 +544,12 @@ export class App {
         const { screen, openKey, openPr } = this.state;
         if (openPr)
             return void this.loadPullRequest(openPr);
-        if (openKey)
+        if (openKey) {
+            // Skills and workspaces added since are found again.
+            if (this.state.launchOptions)
+                void this.loadLaunchOptions();
             return void this.openIssue(openKey);
+        }
         if (screen === 'home') {
             this.loadDashboard();
             void this.loadMyPrs();
@@ -1202,14 +1212,9 @@ export class App {
             const options = await this.host.request('launch.options', undefined, { timeoutMs: 60_000 });
             const c = this.state.choice;
             const has = (list, value) => list.some((o) => o.value === value);
-            this.set({
-                launchOptions: options,
-                choice: {
-                    ...c,
-                    target: has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? ''),
-                    agent: has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '')
-                }
-            });
+            const target = has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? '');
+            const agent = has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '');
+            this.set({ launchOptions: options, choice: { target, agent, skill: has(skillsFor(options, target, agent), c.skill) ? c.skill : '' } });
         }
         catch (error) {
             this.say('launch', 'danger', `Cannot list agents and skills: ${message(error)}`);
@@ -1217,14 +1222,14 @@ export class App {
     }
     /** Fills the prompt for the current choice; a prompt the person edited stays unless `reset`. */
     async refreshPrompt(key, reset = false) {
-        const { agent, skill } = this.state.choice;
-        const basis = `${key}|${agent}|${skill}`;
+        const { agent, skill, target } = this.state.choice;
+        const basis = `${key}|${agent}|${skill}|${skill ? target : ''}`;
         const draft = this.state.promptDraft;
         if (!agent || (!reset && draft?.edited && draft.basis.startsWith(`${key}|`)))
             return;
         this.set({ promptDraft: { basis, text: '', edited: false } });
         try {
-            const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill } : {}) });
+            const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill, target } : {}) });
             if (this.state.promptDraft?.basis === basis)
                 this.set({ promptDraft: { basis, text: prompt, edited: false } });
         }
@@ -1233,8 +1238,14 @@ export class App {
         }
     }
     choose(key, part) {
-        this.set((s) => ({ choice: { ...s.choice, ...part } }));
-        if (part.agent !== undefined || part.skill !== undefined)
+        const before = this.state.choice;
+        const next = { ...before, ...part };
+        const options = this.state.launchOptions;
+        // Not every workspace and agent has the skill.
+        if (options && next.skill && !skillsFor(options, next.target, next.agent).some((k) => k.value === next.skill))
+            next.skill = '';
+        this.set({ choice: next });
+        if (part.agent !== undefined || next.skill !== before.skill || (next.skill && next.target !== before.target))
             void this.refreshPrompt(key);
     }
     async startAgent(key) {

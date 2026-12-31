@@ -17,7 +17,7 @@
     "preact": "10.27.3",
     "typescript": "^7.1.2"
   },
-  "version": "0.3.23",
+  "version": "0.3.24",
   "license": "MIT",
   "repository": "github:ngxuancam/orca-backlog"
 }

@@ -3,7 +3,7 @@
 // comments; "Comment / Update" opens a sheet from the bottom. Right-click anything for its actions.
 import { Fragment, h } from './vendor/preact.js';
 import { useState } from './vendor/hooks.js';
-import { ago, badDate, badHours, changesOf, size } from './app.js';
+import { ago, badDate, badHours, changesOf, size, skillsFor } from './app.js';
 import { Icon } from './icons.js';
 import { Markdown } from './markdown.js';
 import { Changes, linkMenu, PrRow, TopBar } from './screens.js';
@@ -213,7 +213,7 @@ function LaunchCard({ issue }) {
         h("div", { class: "filter-grid" },
             h(Select, { label: "Workspace", value: c.target, options: options.targets, onChange: (target) => app.choose(issue.key, { target }) }),
             h(Select, { label: "Agent", value: c.agent, options: options.agents, onChange: (agent) => app.choose(issue.key, { agent }) }),
-            h(Select, { label: "Skill", value: c.skill || NO_SKILL, options: [{ value: NO_SKILL, label: 'No skill' }, ...options.skills.filter((k) => !k.providers.length || k.providers.includes(c.agent))], onChange: (skill) => app.choose(issue.key, { skill: skill === NO_SKILL ? '' : skill }) })),
+            h(Select, { label: "Skill", value: c.skill || NO_SKILL, options: [{ value: NO_SKILL, label: 'No skill' }, ...skillsFor(options, c.target, c.agent)], onChange: (skill) => app.choose(issue.key, { skill: skill === NO_SKILL ? '' : skill }) })),
         h(Textarea, { label: c.skill ? 'Sent to the agent' : 'Prompt', rows: c.skill ? 2 : 6, maxRows: 16, placeholder: draft && !draft.text && !draft.edited ? 'Writing the prompt…' : 'What the agent should do', value: draft?.text ?? '', onInput: (text) => app.set({ promptDraft: { basis: draft?.basis ?? issue.key, text, edited: true } }), onSubmit: () => void app.startAgent(issue.key) }),
         h("div", { class: "row" },
             h(Button, { variant: "primary", icon: "agent", disabled: !c.target || !c.agent || s.launching, onClick: () => void app.startAgent(issue.key) }, s.launching ? 'Starting…' : 'Start agent'),

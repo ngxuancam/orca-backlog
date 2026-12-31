@@ -383,7 +383,8 @@ export type IssueDetail = IssueRow & {
   pullRequests: PullRequest[]
 }
 
-export type SkillOption = Option & { providers: string[] }
+/** `providers`: the agents that can run it, none for any. `target`: the only workspace or project that has it. */
+export type SkillOption = Option & { providers: string[]; target?: string }
 
 export type LaunchOptions = {
   targets: Option[]
@@ -541,7 +542,7 @@ declare module 'orca' {
     /** Shows a workspace in Orca and focuses its terminal, opening one when it has none. */
     'runs.focus': { input: { workspaceId: string }; output: { opened: boolean } }
     /** The first message for an agent: `/skill KEY` with a skill, else a brief of the issue. */
-    'launch.prompt': { input: { key: string; agent: string; skill?: string }; output: { prompt: string } }
+    'launch.prompt': { input: { key: string; agent: string; skill?: string; target?: string }; output: { prompt: string } }
     /** `prompt` as given (edited in the panel), else the one `launch.prompt` answers. */
     'launch.start': {
       input: { key: string; target: string; agent: string; skill?: string; prompt?: string }

@@ -222,6 +222,26 @@ test('login adds an account and tells open panels', async () => {
   assert.equal(worker.posts.at(-1)?.event, 'auth.changed')
 })
 
+test("a workspace's shared skill: Claude is told to read its file, Codex runs its command", async () => {
+  stubBacklog()
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const folder = await mkdtemp(join((await import('node:os')).tmpdir(), 'orca-backlog-'))
+  await mkdir(join(folder, '.agents/skills/zz-code'), { recursive: true })
+  await writeFile(join(folder, '.agents/skills/zz-code/SKILL.md'), '---\nname: zz-code\n---\n')
+  const host = saved()
+  host.respond('workspace.list', { workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'Repo', projectId: 'p1', path: folder, branch: 'main', hostId: 'local' }], truncated: false })
+  host.respond('project.list', { projects: [{ id: 'p1', name: 'Repo', kind: 'git', hostId: 'local', path: folder }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  await worker.request('auth.status')
+  const prompt = async (agent: string, target: string) => (await worker.request('launch.prompt', { key: 'APP-1', agent, skill: 'zz-code', target })).prompt
+  assert.equal(await prompt('claude', 'ws:w1'), 'Read .agents/skills/zz-code/SKILL.md and follow that skill for Backlog issue APP-1')
+  assert.equal(await prompt('codex', 'ws:w1'), '$zz-code APP-1')
+  // A new worktree may lack the file: where the project has it is said too.
+  assert.ok((await prompt('claude', 'new:p1|local')).includes(join(folder, '.agents/skills/zz-code/SKILL.md')))
+  await rm(folder, { recursive: true, force: true })
+})
+
 test('a skill starts as its command; without one the agent gets a brief of the issue', async () => {
   stubBacklog()
   const host = saved()
