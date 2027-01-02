@@ -66,7 +66,8 @@ function BatchInput({ name, label, type }: { name: keyof BatchValues; label: str
       <Field label={label}>
         <input
           class={cx('control', bad(value ?? '') && 'is-invalid')}
-          type={type}
+          // Preact 11 types each kind of input apart and takes no union of them.
+          type={type as 'text'}
           inputMode={type === 'text' ? 'decimal' : undefined}
           aria-label={label}
           placeholder={value === '' ? 'Cleared' : 'No change'}

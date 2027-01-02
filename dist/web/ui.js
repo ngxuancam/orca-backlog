@@ -225,7 +225,9 @@ export function Input(p) {
             ref.current?.focus({ preventScroll: true });
     }, []);
     return (h(Field, { label: p.label, hideLabel: p.hideLabel },
-        h("input", { ref: ref, class: cx('control', p.invalid && 'is-invalid'), "aria-label": p.label, type: p.type ?? 'text', value: p.value, placeholder: p.placeholder, onInput: (e) => p.onInput(e.currentTarget.value), onKeyDown: (e) => {
+        h("input", { ref: ref, class: cx('control', p.invalid && 'is-invalid'), "aria-label": p.label, 
+            // Preact 11 types each kind of input apart and takes no union of them.
+            type: (p.type ?? 'text'), value: p.value, placeholder: p.placeholder, onInput: (e) => p.onInput(e.currentTarget.value), onKeyDown: (e) => {
                 if (e.key === 'Enter')
                     p.onEnter?.();
             } })));

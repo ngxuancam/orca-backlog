@@ -7,8 +7,8 @@ import { join } from 'node:path'
 const out = join('dist', 'web', 'vendor')
 mkdirSync(out, { recursive: true })
 const files = [
-  ['node_modules/preact/dist/preact.module.js', 'preact.js'],
-  ['node_modules/preact/hooks/dist/hooks.module.js', 'hooks.js', (s) => s.replace(/from\s*"preact"/g, 'from"./preact.js"')],
+  ['node_modules/preact/dist/preact.mjs', 'preact.js'],
+  ['node_modules/preact/hooks/dist/hooks.mjs', 'hooks.js', (s) => s.replace(/from\s*"preact"/g, 'from"./preact.js"')],
   ['node_modules/marked/lib/marked.esm.js', 'marked.js'],
   ['node_modules/dompurify/dist/purify.es.mjs', 'purify.js']
 ]

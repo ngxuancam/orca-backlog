@@ -35,7 +35,9 @@ function BatchInput({ name, label, type }) {
     const bad = type === 'date' ? badDate : badHours;
     return (h("div", null,
         h(Field, { label: label },
-            h("input", { class: cx('control', bad(value ?? '') && 'is-invalid'), type: type, inputMode: type === 'text' ? 'decimal' : undefined, "aria-label": label, placeholder: value === '' ? 'Cleared' : 'No change', value: value ?? '', disabled: saving || value === '', onInput: (e) => app.setBatchValue(name, e.currentTarget.value.trim() || undefined) })),
+            h("input", { class: cx('control', bad(value ?? '') && 'is-invalid'), 
+                // Preact 11 types each kind of input apart and takes no union of them.
+                type: type, inputMode: type === 'text' ? 'decimal' : undefined, "aria-label": label, placeholder: value === '' ? 'Cleared' : 'No change', value: value ?? '', disabled: saving || value === '', onInput: (e) => app.setBatchValue(name, e.currentTarget.value.trim() || undefined) })),
         h("span", { class: "batch-clear muted" },
             h(Checkbox, { label: `Clear ${label.toLowerCase()}`, checked: value === '', disabled: saving, onChange: (on) => app.setBatchValue(name, on ? '' : undefined) }))));
 }

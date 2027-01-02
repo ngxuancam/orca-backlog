@@ -364,7 +364,8 @@ export function Input(p: {
         ref={ref}
         class={cx('control', p.invalid && 'is-invalid')}
         aria-label={p.label}
-        type={p.type ?? 'text'}
+        // Preact 11 types each kind of input apart and takes no union of them.
+        type={(p.type ?? 'text') as 'text'}
         value={p.value}
         placeholder={p.placeholder}
         onInput={(e) => p.onInput((e.currentTarget as HTMLInputElement).value)}
