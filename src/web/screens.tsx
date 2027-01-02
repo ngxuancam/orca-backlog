@@ -1,7 +1,7 @@
 // The top bar, Home (projects, my pull requests, My Issues) and a project's issue list.
 import { h } from './vendor/preact.js'
 import type { ComponentChildren } from './vendor/preact.js'
-import type { ConflictCheck, Option, PullRequest, Session, Subtasking } from '../protocol.js'
+import type { CommentChange, ConflictCheck, Option, PullRequest, Session, Subtasking } from '../protocol.js'
 import { advancedCount, ADVANCED, DUE_TABS, SUBTASKING, type App, type Place } from './app.js'
 import { BatchSheet } from './batch.js'
 import { Icon } from './icons.js'
@@ -114,6 +114,24 @@ export function linkMenu(app: App, place: Place, url: string, extra: MenuItem[] 
 }
 
 /** One pull request: a click opens its details here; right-click or ⋯ for more; a red Conflict when git finds one. */
+/** The values changed with a comment, a line each, as Backlog lists them. */
+export function Changes({ changes }: { changes?: CommentChange[] }) {
+  if (!changes?.length) return null
+  return (
+    <ul class="changes">
+      {changes.map((c, i) => (
+        <li key={i}>
+          <span class="muted">{c.field}</span>{' '}
+          {c.from === null && c.to === null ? 'updated' : null}
+          {c.from !== null ? <span class="change-from">{c.from}</span> : null}
+          {c.from !== null ? ' → ' : null}
+          {c.to !== null ? <strong>{c.to}</strong> : c.from !== null ? <span class="muted">none</span> : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function PrRow({ pr, place, check, showProject }: { pr: PullRequest; place: Place; check?: ConflictCheck | 'checking'; showProject?: boolean }) {
   const [, app] = useApp()
   const items = () =>

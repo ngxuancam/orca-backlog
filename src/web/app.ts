@@ -32,6 +32,8 @@ import type {
   PullRequest,
   PullRequestDetail,
   PullRequestFile,
+  RefHit,
+  SkillOption,
   Session,
   SortKey,
   Subtasking
@@ -84,6 +86,31 @@ export type Place =
   | 'issues'
   | 'batch'
   | 'settings'
+
+/** One thing a comment box offers after "@" or "#"; `insert` replaces what was typed. */
+export type Suggestion = { insert: string; label: string; note?: string; userId?: number; icon?: 'pr' | 'list' }
+
+/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
+export const fold = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+
+/** The "@…" or "#…" being typed at `caret`, when there is one: its sign starts a word. */
+export function tokenAt(text: string, caret: number): { sign: '@' | '#'; query: string; start: number } | null {
+  const m = /(?:^|[\s(\[「（、。,])([@#])([^\s@#]{0,40})$/u.exec(text.slice(0, caret))
+  return m ? { sign: m[1] as '@' | '#', query: m[2]!, start: caret - m[2]!.length - 1 } : null
+}
+
+/** The skills an agent can run in a workspace; the workspace's own win over others of the same name. */
+export function skillsFor(options: Pick<LaunchOptions, 'skills'>, target: string, agent: string): SkillOption[] {
+  const fits = options.skills.filter((k) => (!k.target || k.target === target) && (!k.providers.length || k.providers.includes(agent)))
+  const own = new Set(fits.filter((k) => k.target).map((k) => k.value))
+  return fits.filter((k) => k.target || !own.has(k.value))
+}
 
 export const ADVANCED = {
   issueTypeId: 'all',
@@ -593,6 +620,21 @@ export class App {
   }
   membersOf = (projectId: number): Promise<Option[]> => this.metaOf(projectId).then((m) => m.users)
 
+  /** What "@" (members) and "#" (issues and pull requests) offer in a comment on this project. */
+  suggestFor = (projectId: number) => async (sign: '@' | '#', query: string): Promise<Suggestion[]> => {
+    if (sign === '#') {
+      const hits: RefHit[] = await this.host.request('refs.search', { projectId, query }, { timeoutMs: 60_000 })
+      return hits.map((r) => ({ insert: r.ref, label: r.ref, note: `${r.summary} · ${r.status}`, icon: r.kind === 'pr' ? 'pr' : 'list' }))
+    }
+    const typed = fold(query)
+    const members = (await this.membersOf(projectId)).filter((m) => fold(m.label).includes(typed))
+    const starts = (m: Option) => Number(fold(m.label).startsWith(typed))
+    return members
+      .sort((a, b) => starts(b) - starts(a))
+      .slice(0, 8)
+      .map((m) => ({ insert: `@${m.label}`, label: m.label, userId: Number(m.value) }))
+  }
+
   /** Users' icons as `data:` URLs, fetched once each. */
   #icons = new Map<number, Promise<string>>()
   userIcon(userId: number): Promise<string> {
@@ -757,7 +799,11 @@ export class App {
   refresh(): void {
     const { screen, openKey, openPr } = this.state
     if (openPr) return void this.loadPullRequest(openPr)
-    if (openKey) return void this.openIssue(openKey)
+    if (openKey) {
+      // Skills and workspaces added since are found again.
+      if (this.state.launchOptions) void this.loadLaunchOptions()
+      return void this.openIssue(openKey)
+    }
     if (screen === 'home') {
       this.loadDashboard()
       void this.loadMyPrs()
@@ -1047,6 +1093,15 @@ export class App {
     } catch (error) {
       this.say(place, 'danger', message(error))
     }
+  }
+
+  /** A link pressed in text: an issue, or a pull request the panel knows, opens here; the rest in the browser. */
+  followLink(place: Place, url: string): Promise<void> | void {
+    const { detail, myPrs, openPr, session } = this.state
+    const issueKey = session && url.startsWith(`https://${session.space}/view/`) ? /\/view\/([A-Z][A-Z0-9_]*-\d+)$/.exec(url)?.[1] : undefined
+    if (issueKey) return this.openIssueOfPr(issueKey)
+    const pr = [...(detail.issue?.pullRequests ?? []), ...(myPrs.prs ?? [])].find((p) => p.url === url)
+    return pr && pr.key !== openPr?.key ? this.openPullRequest(pr) : this.openLink(place, url)
   }
 
   async linkAction(place: Place, url: string, how: 'copy' | 'browser' | 'orca'): Promise<void> {
@@ -1390,14 +1445,9 @@ export class App {
       const options: LaunchOptions = await this.host.request('launch.options', undefined, { timeoutMs: 60_000 })
       const c = this.state.choice
       const has = (list: readonly Option[], value: string) => list.some((o) => o.value === value)
-      this.set({
-        launchOptions: options,
-        choice: {
-          ...c,
-          target: has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? ''),
-          agent: has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '')
-        }
-      })
+      const target = has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? '')
+      const agent = has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '')
+      this.set({ launchOptions: options, choice: { target, agent, skill: has(skillsFor(options, target, agent), c.skill) ? c.skill : '' } })
     } catch (error) {
       this.say('launch', 'danger', `Cannot list agents and skills: ${message(error)}`)
     }
@@ -1405,13 +1455,13 @@ export class App {
 
   /** Fills the prompt for the current choice; a prompt the person edited stays unless `reset`. */
   async refreshPrompt(key: string, reset = false): Promise<void> {
-    const { agent, skill } = this.state.choice
-    const basis = `${key}|${agent}|${skill}`
+    const { agent, skill, target } = this.state.choice
+    const basis = `${key}|${agent}|${skill}|${skill ? target : ''}`
     const draft = this.state.promptDraft
     if (!agent || (!reset && draft?.edited && draft.basis.startsWith(`${key}|`))) return
     this.set({ promptDraft: { basis, text: '', edited: false } })
     try {
-      const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill } : {}) })
+      const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill, target } : {}) })
       if (this.state.promptDraft?.basis === basis) this.set({ promptDraft: { basis, text: prompt, edited: false } })
     } catch (error) {
       this.say('launch', 'danger', `Cannot write the prompt: ${message(error)}`)
@@ -1419,8 +1469,13 @@ export class App {
   }
 
   choose(key: string, part: Partial<State['choice']>): void {
-    this.set((s) => ({ choice: { ...s.choice, ...part } }))
-    if (part.agent !== undefined || part.skill !== undefined) void this.refreshPrompt(key)
+    const before = this.state.choice
+    const next = { ...before, ...part }
+    const options = this.state.launchOptions
+    // Not every workspace and agent has the skill.
+    if (options && next.skill && !skillsFor(options, next.target, next.agent).some((k) => k.value === next.skill)) next.skill = ''
+    this.set({ choice: next })
+    if (part.agent !== undefined || next.skill !== before.skill || (next.skill && next.target !== before.target)) void this.refreshPrompt(key)
   }
 
   async startAgent(key: string): Promise<void> {

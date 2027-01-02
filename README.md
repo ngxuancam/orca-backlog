@@ -7,7 +7,7 @@ Find the ticket, read it, and hand it to an agent without leaving your workspace
 
 <sub>An <b>unofficial</b> community plugin. It is not made, endorsed or supported by Nulab Inc.</sub>
 
-[![Version](https://img.shields.io/badge/version-v0.3.22-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.3.24-2c9a7a)](https://github.com/ngxuancam/orca-backlog/releases/latest)
 [![Orca plugin](https://img.shields.io/badge/Orca-plugin-1c1c1c)](https://orca.dev/plugins/ngxuancam/orca-backlog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-444)](LICENSE)
 
@@ -91,6 +91,28 @@ light and dark themes, and starts an agent on the ticket in one click.
 - **Attachments**: images and videos open in Orca's preview; anything else is saved to
   `~/Downloads/orca-backlog-<project>/` and its folder opens.
 
+### 💬 Comments that tell the whole story
+
+<table>
+  <tr><th>Dark</th><th>Light</th></tr>
+  <tr>
+    <td><img src="assets/comments-dark.png" alt="An issue's comments: a status change under one, a pull request link in another, and one that only changed values, dark theme" width="400"></td>
+    <td><img src="assets/comments-light.png" alt="An issue's comments: a status change under one, a pull request link in another, and one that only changed values, light theme" width="400"></td>
+  </tr>
+  <tr>
+    <td><img src="assets/mention-dark.png" alt="Writing a comment that names a member, with a list of matching issues and pull requests under the box, dark theme" width="400"></td>
+    <td><img src="assets/mention-light.png" alt="Writing a comment that names a member, with a list of matching issues and pull requests under the box, light theme" width="400"></td>
+  </tr>
+</table>
+
+- **Every change shows**: who was assigned, the status, milestone, dates, custom fields… before and
+  after, even when nothing was written with it. Pull requests list theirs too.
+- **Issues and pull requests named in the text are links** (`APP-12`, `Merged APP/web#34`). Issues,
+  and the pull requests linked to the issue, open in the panel; the rest open in the browser.
+- **Type `@`** to mention a member of the project: Backlog notifies them.
+- **Type `#`** to find an issue or a pull request by number, key or words, and put it in the text.
+  ↑ ↓ to move, Enter or Tab to choose, Esc to close the list.
+
 ### 🔀 Pull requests
 
 <table>
@@ -140,6 +162,9 @@ light and dark themes, and starts an agent on the ticket in one click.
 ### 🤖 Hand it to an agent
 
 - Pick a workspace (or a new worktree), an agent and a **skill**; the issue becomes the agent's task.
+- Skills come from Orca's list, from the workspace's own folders (`.agents/skills`, `.agent/skills`,
+  `.claude/skills`…) and from `~/.agents/skills`. When the agent does not load a folder by itself
+  (Claude Code and `.agents/skills`), it is told to read the skill's file.
 - Your last agent, skill and workspace are remembered for the next ticket.
 
 ### 👥 Several accounts
@@ -240,7 +265,7 @@ Then open **Backlog Tasks** in the right sidebar and sign in with your space
   it sizes each shown column (XS to L, or Fill). The picked columns stay; widths last until you
   leave the list (opening an issue and coming back keeps them). *Reset columns* puts the defaults back; click a header to sort.
 - **Links** in an issue (its page, pull requests, and those in the description and comments) open
-  in the browser on a click; their **⋯** menu offers *Copy link*, *Open in browser* and *Open in
+  in the browser on a click, or in the panel for an issue or one of its pull requests named in text; their **⋯** menu offers *Copy link*, *Open in browser* and *Open in
   Orca* (Orca's own browser).
 - **Settings → Audit log** lists every change the plugin made: to Backlog (with the API call, e.g.
   `PATCH /api/v2/issues/APP-1`) and on this computer (accounts, settings, agents started, files
@@ -299,6 +324,9 @@ orca plugin dev watch . --check --json
 | `src/backlog.ts`  | Backlog API client and credential discovery                  |
 | `src/accounts.ts` | Saved accounts and the account of each Orca project          |
 | `src/inline.ts`   | Backlog text to Markdown, image references to previews       |
+| `src/history.ts`  | Values changed with a comment, issue and pull request links   |
+| `src/mentions.ts` | `@Name` to Backlog's mention notation                        |
+| `src/skills.ts`   | Skills of a workspace and shared ones, and how to run them   |
 | `src/files.ts`    | Saving attachments, revealing and opening files              |
 | `src/orcaCli.ts`  | Installed agents and skills, as Orca lists them              |
 

@@ -3,10 +3,10 @@
 // comments; "Comment / Update" opens a sheet from the bottom. Right-click anything for its actions.
 import { Fragment, h } from './vendor/preact.js';
 import { useState } from './vendor/hooks.js';
-import { ago, badDate, badHours, changesOf, size } from './app.js';
+import { ago, badDate, badHours, changesOf, size, skillsFor } from './app.js';
 import { Icon } from './icons.js';
 import { Markdown } from './markdown.js';
-import { linkMenu, PrRow, TopBar } from './screens.js';
+import { Changes, linkMenu, PrRow, TopBar } from './screens.js';
 import { issueMenu, issueUrl } from './table.js';
 import { Button, Avatar, Callout, cx, Empty, IconButton, Input, MoreButton, Notice, openMenu, Pill, Priority, Section, Select, Sheet, Spinner, statusColor, Textarea, useApp } from './ui.js';
 const NO_SKILL = 'none';
@@ -213,7 +213,7 @@ function LaunchCard({ issue }) {
         h("div", { class: "filter-grid" },
             h(Select, { label: "Workspace", value: c.target, options: options.targets, onChange: (target) => app.choose(issue.key, { target }) }),
             h(Select, { label: "Agent", value: c.agent, options: options.agents, onChange: (agent) => app.choose(issue.key, { agent }) }),
-            h(Select, { label: "Skill", value: c.skill || NO_SKILL, options: [{ value: NO_SKILL, label: 'No skill' }, ...options.skills.filter((k) => !k.providers.length || k.providers.includes(c.agent))], onChange: (skill) => app.choose(issue.key, { skill: skill === NO_SKILL ? '' : skill }) })),
+            h(Select, { label: "Skill", value: c.skill || NO_SKILL, options: [{ value: NO_SKILL, label: 'No skill' }, ...skillsFor(options, c.target, c.agent)], onChange: (skill) => app.choose(issue.key, { skill: skill === NO_SKILL ? '' : skill }) })),
         h(Textarea, { label: c.skill ? 'Sent to the agent' : 'Prompt', rows: c.skill ? 2 : 6, maxRows: 16, placeholder: draft && !draft.text && !draft.edited ? 'Writing the prompt…' : 'What the agent should do', value: draft?.text ?? '', onInput: (text) => app.set({ promptDraft: { basis: draft?.basis ?? issue.key, text, edited: true } }), onSubmit: () => void app.startAgent(issue.key) }),
         h("div", { class: "row" },
             h(Button, { variant: "primary", icon: "agent", disabled: !c.target || !c.agent || s.launching, onClick: () => void app.startAgent(issue.key) }, s.launching ? 'Starting…' : 'Start agent'),
@@ -248,7 +248,7 @@ function Comments({ issue }) {
                 issue.comments.length,
                 ")")),
         issue.comments.length ? (h("ol", { class: "comments" }, issue.comments.map((c) => (h("li", { key: c.id, class: "comment", onContextMenu: (e) => {
-                if (e.target.closest('a[href]'))
+                if (!c.content || e.target.closest('a[href]'))
                     return;
                 openMenu(e, [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }]);
             } },
@@ -258,8 +258,9 @@ function Comments({ issue }) {
                     h("span", null,
                         h("span", { class: "comment-author" }, c.author),
                         h("span", { class: "muted small comment-date" }, longDate(c.created))),
-                    h(MoreButton, { label: "More for this comment", items: () => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }] })),
-                h(Markdown, { text: c.content, source: issue.key, place: "comments" }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
+                    c.content ? h(MoreButton, { label: "More for this comment", items: () => [{ label: 'Copy comment', icon: 'copy', onSelect: () => void app.copyText('comments', c.content, 'Copied the comment') }] }) : null),
+                c.content ? h(Markdown, { text: c.content, source: issue.key, place: "comments" }) : null,
+                h(Changes, { changes: c.changes }))))))) : (h(Empty, { icon: "comment" }, "No comments yet.")),
         h(Notice, { place: "comments" })));
 }
 /** Backlog's tab strip under the card (Attachments, Subtasking…), with the rest this panel adds. */
@@ -357,7 +358,7 @@ function UpdateForm({ issue }) {
             setOver(false);
             take(e.dataTransfer?.files);
         } },
-        h(Textarea, { label: "Comment", rows: 4, maxRows: 14, autoFocus: true, placeholder: "Add a comment (Backlog formatting). Paste or drop images here.", value: form.comment, onInput: (comment) => app.editComment(comment), onSubmit: () => void app.saveIssue(issue, 'fields'), onPaste: (e) => {
+        h(Textarea, { label: "Comment", rows: 4, maxRows: 14, autoFocus: true, placeholder: "Add a comment (Backlog formatting): @ a member, # an issue or pull request. Paste or drop images here.", suggest: app.suggestFor(issue.projectId), value: form.comment, onInput: (comment) => app.editComment(comment), onSubmit: () => void app.saveIssue(issue, 'fields'), onPaste: (e) => {
                 const files = e.clipboardData?.files;
                 if (files?.length) {
                     e.preventDefault();

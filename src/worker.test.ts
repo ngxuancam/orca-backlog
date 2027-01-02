@@ -171,6 +171,46 @@ test('reads an issue with attachments and comments', async () => {
   assert.equal(detail.comments[0]?.author, 'Boss')
 })
 
+test('comments that only change values are kept, and pull requests they name are links', async () => {
+  const by = { createdUser: { id: 8, name: 'Boss' }, created: issue.created }
+  stubBacklog({
+    '/api/v2/issues/APP-1/comments': [
+      { id: 3, content: 'Merged APP/web#12 Fix login', ...by },
+      { id: 2, content: null, changeLog: [{ field: 'assigner', newValue: 'Trang', originalValue: 'Me' }], ...by },
+      { id: 1, content: null, changeLog: [{ field: 'notification' }], ...by }
+    ]
+  })
+  const worker = await mountWorker(main, { host: saved() })
+  const { comments } = await worker.request('issue.get', { key: 'APP-1' })
+  assert.deepEqual(
+    comments.map((c) => [c.id, c.content, c.changes]),
+    [
+      [2, '', [{ field: 'Assignee', from: 'Me', to: 'Trang' }]],
+      [3, 'Merged [APP/web#12](https://acme.backlog.com/git/APP/web/pullRequests/12) Fix login', []]
+    ]
+  )
+})
+
+test('a comment names members as Backlog mentions; "#" finds issues and pull requests', async () => {
+  const at = '/api/v2/projects/10/git/repositories/5/pullRequests'
+  const pr = (number: number, summary: string) => ({ id: number, number, summary, branch: 'b', base: 'main', status: { id: 3, name: 'Merged' }, createdUser: null, updated: issue.updated })
+  stubBacklog({
+    '/api/v2/projects/10/git/repositories': [{ id: 5, name: 'web' }],
+    [at]: [pr(12, 'Fix login'), pr(11, 'Other')],
+    [`${at}/1`]: pr(1, 'Oldest')
+  })
+  writes.length = 0
+  const worker = await mountWorker(main, { host: saved() })
+  await worker.request('auth.status')
+  await worker.request('issue.update', { key: 'APP-1', changes: { comment: '@Trang (trangtth) see APP/web#12, @nobody' } }).catch(() => undefined)
+  assert.equal(new URLSearchParams(writes[0]!.form).get('content'), '<@U11> see APP/web#12, @nobody')
+  const refs = async (query: string) => (await worker.request('refs.search', { projectId: 10, query })).map((r) => r.ref)
+  assert.deepEqual(await refs('login'), ['APP-1', 'APP/web#12'])
+  // By number: the exact ones first, even a pull request older than the latest hundred.
+  assert.deepEqual((await refs('1')).slice(0, 2), ['APP-1', 'APP/web#1'])
+  assert.deepEqual(await worker.request('refs.search', { projectId: 99, query: '' }), [])
+})
+
 test('login adds an account and tells open panels', async () => {
   stubBacklog()
   const host = saved({ accounts: [], lastAccount: null })
@@ -180,6 +220,26 @@ test('login adds an account and tells open panels', async () => {
   assert.deepEqual(host.data().storage.accounts, [account(ACME, 'acme.backlog.com', 'Me')])
   assert.equal(host.data().secrets[`apiKey.${ACME}`], 'k')
   assert.equal(worker.posts.at(-1)?.event, 'auth.changed')
+})
+
+test("a workspace's shared skill: Claude is told to read its file, Codex runs its command", async () => {
+  stubBacklog()
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const folder = await mkdtemp(join((await import('node:os')).tmpdir(), 'orca-backlog-'))
+  await mkdir(join(folder, '.agents/skills/zz-code'), { recursive: true })
+  await writeFile(join(folder, '.agents/skills/zz-code/SKILL.md'), '---\nname: zz-code\n---\n')
+  const host = saved()
+  host.respond('workspace.list', { workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'Repo', projectId: 'p1', path: folder, branch: 'main', hostId: 'local' }], truncated: false })
+  host.respond('project.list', { projects: [{ id: 'p1', name: 'Repo', kind: 'git', hostId: 'local', path: folder }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  await worker.request('auth.status')
+  const prompt = async (agent: string, target: string) => (await worker.request('launch.prompt', { key: 'APP-1', agent, skill: 'zz-code', target })).prompt
+  assert.equal(await prompt('claude', 'ws:w1'), 'Read .agents/skills/zz-code/SKILL.md and follow that skill for Backlog issue APP-1')
+  assert.equal(await prompt('codex', 'ws:w1'), '$zz-code APP-1')
+  // A new worktree may lack the file: where the project has it is said too.
+  assert.ok((await prompt('claude', 'new:p1|local')).includes(join(folder, '.agents/skills/zz-code/SKILL.md')))
+  await rm(folder, { recursive: true, force: true })
 })
 
 test('a skill starts as its command; without one the agent gets a brief of the issue', async () => {
@@ -474,7 +534,7 @@ test('a pull request it listed: its details, changed files by page, and a commen
     // Newest first, as asked; one is only a change of status.
     [`${at}/7/comments`]: [
       { id: 3, content: 'Second', createdUser: { id: 7, name: 'Me' }, created: issue.updated },
-      { id: 2, content: null, createdUser: { id: 7, name: 'Me' }, created: issue.updated },
+      { id: 2, content: null, changeLog: [{ field: 'status', newValue: 'Merged', originalValue: 'Open' }], createdUser: { id: 7, name: 'Me' }, created: issue.updated },
       { id: 1, content: 'First', createdUser: { id: 8, name: 'Boss' }, created: issue.created }
     ],
     [`${at}/7/diff`]: { files: [{ path: 'a.ts', changeType: 'modified', diffType: 'text', patch: '@@\n+x' }, { path: 'b.png', changeType: 'added', diffType: 'binary' }, { path: 'big', changeType: 'added', diffType: 'text', patch: 'x'.repeat(400_001) }], hasMore: true }
@@ -485,7 +545,8 @@ test('a pull request it listed: its details, changed files by page, and a commen
   await assert.rejects(worker.request('pullRequest.get', { key: '5-7' }), /not known yet/)
   await worker.request('issue.get', { key: 'APP-1' })
   const detail = await worker.request('pullRequest.get', { key: '5-7' })
-  assert.deepEqual([detail.description, detail.author, detail.comments.map((c) => c.content), detail.moreComments], ['Why', 'Boss', ['First', 'Second'], false])
+  assert.deepEqual([detail.description, detail.author, detail.comments.map((c) => c.content), detail.moreComments], ['Why', 'Boss', ['First', '', 'Second'], false])
+  assert.deepEqual(detail.comments[1]!.changes, [{ field: 'Status', from: 'Open', to: 'Merged' }])
   const page = await worker.request('pullRequest.files', { key: '5-7', offset: 20 })
   assert.deepEqual(page.files.map((f) => [f.path, f.patch, f.tooLarge]), [['a.ts', '@@\n+x', false], ['b.png', null, false], ['big', null, true]])
   assert.equal(seen.find((u) => u.pathname.endsWith('/diff'))!.searchParams.get('offset'), '20')

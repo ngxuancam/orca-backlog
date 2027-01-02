@@ -1,5 +1,23 @@
 import { Store } from './store.js';
 const NO_DIALOGS = { confirm: async () => false, pickMember: async () => undefined };
+/** For searching: lower case, without accents, so "nguyen" finds "Nguyễn" and "e" finds "é". */
+export const fold = (text) => text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+/** The "@…" or "#…" being typed at `caret`, when there is one: its sign starts a word. */
+export function tokenAt(text, caret) {
+    const m = /(?:^|[\s(\[「（、。,])([@#])([^\s@#]{0,40})$/u.exec(text.slice(0, caret));
+    return m ? { sign: m[1], query: m[2], start: caret - m[2].length - 1 } : null;
+}
+/** The skills an agent can run in a workspace; the workspace's own win over others of the same name. */
+export function skillsFor(options, target, agent) {
+    const fits = options.skills.filter((k) => (!k.target || k.target === target) && (!k.providers.length || k.providers.includes(agent)));
+    const own = new Set(fits.filter((k) => k.target).map((k) => k.value));
+    return fits.filter((k) => k.target || !own.has(k.value));
+}
 export const ADVANCED = {
     issueTypeId: 'all',
     categoryId: 'all',
@@ -351,6 +369,20 @@ export class App {
         return meta;
     }
     membersOf = (projectId) => this.metaOf(projectId).then((m) => m.users);
+    /** What "@" (members) and "#" (issues and pull requests) offer in a comment on this project. */
+    suggestFor = (projectId) => async (sign, query) => {
+        if (sign === '#') {
+            const hits = await this.host.request('refs.search', { projectId, query }, { timeoutMs: 60_000 });
+            return hits.map((r) => ({ insert: r.ref, label: r.ref, note: `${r.summary} · ${r.status}`, icon: r.kind === 'pr' ? 'pr' : 'list' }));
+        }
+        const typed = fold(query);
+        const members = (await this.membersOf(projectId)).filter((m) => fold(m.label).includes(typed));
+        const starts = (m) => Number(fold(m.label).startsWith(typed));
+        return members
+            .sort((a, b) => starts(b) - starts(a))
+            .slice(0, 8)
+            .map((m) => ({ insert: `@${m.label}`, label: m.label, userId: Number(m.value) }));
+    };
     /** Users' icons as `data:` URLs, fetched once each. */
     #icons = new Map();
     userIcon(userId) {
@@ -512,8 +544,12 @@ export class App {
         const { screen, openKey, openPr } = this.state;
         if (openPr)
             return void this.loadPullRequest(openPr);
-        if (openKey)
+        if (openKey) {
+            // Skills and workspaces added since are found again.
+            if (this.state.launchOptions)
+                void this.loadLaunchOptions();
             return void this.openIssue(openKey);
+        }
         if (screen === 'home') {
             this.loadDashboard();
             void this.loadMyPrs();
@@ -805,6 +841,15 @@ export class App {
         catch (error) {
             this.say(place, 'danger', message(error));
         }
+    }
+    /** A link pressed in text: an issue, or a pull request the panel knows, opens here; the rest in the browser. */
+    followLink(place, url) {
+        const { detail, myPrs, openPr, session } = this.state;
+        const issueKey = session && url.startsWith(`https://${session.space}/view/`) ? /\/view\/([A-Z][A-Z0-9_]*-\d+)$/.exec(url)?.[1] : undefined;
+        if (issueKey)
+            return this.openIssueOfPr(issueKey);
+        const pr = [...(detail.issue?.pullRequests ?? []), ...(myPrs.prs ?? [])].find((p) => p.url === url);
+        return pr && pr.key !== openPr?.key ? this.openPullRequest(pr) : this.openLink(place, url);
     }
     async linkAction(place, url, how) {
         try {
@@ -1167,14 +1212,9 @@ export class App {
             const options = await this.host.request('launch.options', undefined, { timeoutMs: 60_000 });
             const c = this.state.choice;
             const has = (list, value) => list.some((o) => o.value === value);
-            this.set({
-                launchOptions: options,
-                choice: {
-                    ...c,
-                    target: has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? ''),
-                    agent: has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '')
-                }
-            });
+            const target = has(options.targets, c.target) ? c.target : (options.focused ?? options.targets[0]?.value ?? '');
+            const agent = has(options.agents, c.agent) ? c.agent : (options.defaultAgent ?? '');
+            this.set({ launchOptions: options, choice: { target, agent, skill: has(skillsFor(options, target, agent), c.skill) ? c.skill : '' } });
         }
         catch (error) {
             this.say('launch', 'danger', `Cannot list agents and skills: ${message(error)}`);
@@ -1182,14 +1222,14 @@ export class App {
     }
     /** Fills the prompt for the current choice; a prompt the person edited stays unless `reset`. */
     async refreshPrompt(key, reset = false) {
-        const { agent, skill } = this.state.choice;
-        const basis = `${key}|${agent}|${skill}`;
+        const { agent, skill, target } = this.state.choice;
+        const basis = `${key}|${agent}|${skill}|${skill ? target : ''}`;
         const draft = this.state.promptDraft;
         if (!agent || (!reset && draft?.edited && draft.basis.startsWith(`${key}|`)))
             return;
         this.set({ promptDraft: { basis, text: '', edited: false } });
         try {
-            const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill } : {}) });
+            const { prompt } = await this.host.request('launch.prompt', { key, agent, ...(skill ? { skill, target } : {}) });
             if (this.state.promptDraft?.basis === basis)
                 this.set({ promptDraft: { basis, text: prompt, edited: false } });
         }
@@ -1198,8 +1238,14 @@ export class App {
         }
     }
     choose(key, part) {
-        this.set((s) => ({ choice: { ...s.choice, ...part } }));
-        if (part.agent !== undefined || part.skill !== undefined)
+        const before = this.state.choice;
+        const next = { ...before, ...part };
+        const options = this.state.launchOptions;
+        // Not every workspace and agent has the skill.
+        if (options && next.skill && !skillsFor(options, next.target, next.agent).some((k) => k.value === next.skill))
+            next.skill = '';
+        this.set({ choice: next });
+        if (part.agent !== undefined || next.skill !== before.skill || (next.skill && next.target !== before.target))
             void this.refreshPrompt(key);
     }
     async startAgent(key) {
